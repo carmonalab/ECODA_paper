@@ -59,7 +59,10 @@ scope_validate() {
   ecoda_runtime_validate_bound_run || return 1
   cmp -s "${ECODA_SOURCE_MANIFEST}" "${M}/source.manifest" || return 1
   [[ "$(sed -n 's/^PURPOSE=//p' "${RUN}/metadata")" == "${PURPOSE}" && "$(cat "${M}/operation")" == singlecell-batch-main-bulk && "$(cat "${M}/selection.tsv")" == "$(expected_selection)" ]] || return 1
-  for n in "${SCOPE[@]}";do ecoda_validate_artifact_record "${M}/${n}" singlecell_bulk_scope "${ECODA_RUN_ID}" >/dev/null || return 1;done
+  for n in "${SCOPE[@]}";do
+    if [[ "${n}" == initial_*.tsv && ! -s "${M}/${n}" ]]; then continue; fi
+    ecoda_validate_artifact_record "${M}/${n}" singlecell_bulk_scope "${ECODA_RUN_ID}" >/dev/null || return 1
+  done
   python_run --check-control
 }
 manifest_validate() {
@@ -132,7 +135,10 @@ assert c['schema'] in ('ecoda_singlecell_batch_main_v2', 'ecoda_singlecell_batch
 with (m/'inputs.tsv').open('x')as f:
  for p in [m/'control.json',pathlib.Path(c['stage3_receipt']['path']),pathlib.Path(c['stage3_review']['path'])]:f.write(str(p)+'\t'+hashlib.md5(p.read_bytes()).hexdigest()+'\n')
 PY
-  for NAME in "${SCOPE[@]}";do publish "${M}/${NAME}" singlecell_bulk_scope;done
+  for NAME in "${SCOPE[@]}";do
+    if [[ "${NAME}" == initial_*.tsv && ! -s "${M}/${NAME}" ]]; then rm -f "${M}/${NAME}"; continue; fi
+    publish "${M}/${NAME}" singlecell_bulk_scope
+  done
 else
   [[ -z "${CONTROL}${CONTROL_SHA}" ]] || exit 1;ecoda_open_run "${ECODA_RUN_ID}" stage5
 fi
