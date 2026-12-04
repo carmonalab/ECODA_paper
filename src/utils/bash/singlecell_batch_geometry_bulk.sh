@@ -29,7 +29,28 @@ export ECODA_RUN_ROOT="${RUN}" ECODA_RUNTIME_PROFILE=stage5 PYTHONDONTWRITEBYTEC
 M="${RUN}/manifests";PRODUCER=singlecell_batch_geometry;PURPOSE=singlecell_batch_main_bulk
 SCOPE=(source.manifest runtime.identity operation selection.tsv control.json control.sha256 inputs.tsv initial_64.tsv initial_128.tsv)
 expected_selection() {
-  printf '1\tAlzheimer\tunc_raw\t128\n2\tAlzheimer\tcor_harmony\t128\n3\tBreast_cancer\tcor_harmony\t64\n4\tCovid19_PBMC\tunc_raw\t64\n5\tCovid19_PBMC\tcor_harmony\t64\n6\tJoanito\tunc_raw\t64\n7\tJoanito\tcor_harmony\t64\n8\tLupus_PBMC\tunc_raw\t64\n9\tLupus_PBMC\tcor_harmony\t64\n10\tStephenson\tunc_raw\t64\n11\tStephenson\tcor_harmony\t64\n'
+  "${PYTHON_BIN}" -B - "${M}/control.json" <<'PY'
+import json, pathlib, sys
+c = json.loads(pathlib.Path(sys.argv[1]).read_text())
+if c["schema"] == "ecoda_singlecell_batch_main_v2":
+    sys.stdout.write(
+        "1\tAlzheimer\tunc_raw\t128\n2\tAlzheimer\tcor_harmony\t128\n"
+        "3\tBreast_cancer\tcor_harmony\t64\n4\tCovid19_PBMC\tunc_raw\t64\n"
+        "5\tCovid19_PBMC\tcor_harmony\t64\n6\tJoanito\tunc_raw\t64\n"
+        "7\tJoanito\tcor_harmony\t64\n8\tLupus_PBMC\tunc_raw\t64\n"
+        "9\tLupus_PBMC\tcor_harmony\t64\n10\tStephenson\tunc_raw\t64\n"
+        "11\tStephenson\tcor_harmony\t64\n"
+    )
+elif c["schema"] == "ecoda_singlecell_batch_cohort_v3":
+    row = 0
+    for ds in c["datasets"]:
+        mem = 128 if ds == "Alzheimer" else 64
+        for rep in ("unc_raw", "cor_harmony"):
+            row += 1
+            sys.stdout.write(f"{row}\t{ds}\t{rep}\t{mem}\n")
+else:
+    raise SystemExit(1)
+PY
 }
 publish() { ecoda_write_checksum "$1";ecoda_write_artifact_record "$1" "$2" "${ECODA_RUN_ID}" >/dev/null; }
 python_run() { "${PYTHON_BIN}" -B "${RUNNER}" --control "${M}/control.json" --control-sha256 "$(cat "${M}/control.sha256")" "$@"; }
@@ -107,7 +128,7 @@ if [[ "${MODE}" == controller ]];then
   "${PYTHON_BIN}" -B - "${M}" <<'PY'
 import hashlib,json,pathlib,sys
 m=pathlib.Path(sys.argv[1]);c=json.loads((m/'control.json').read_text())
-assert c['schema']=='ecoda_singlecell_batch_main_v2'
+assert c['schema'] in ('ecoda_singlecell_batch_main_v2', 'ecoda_singlecell_batch_cohort_v3')
 with (m/'inputs.tsv').open('x')as f:
  for p in [m/'control.json',pathlib.Path(c['stage3_receipt']['path']),pathlib.Path(c['stage3_review']['path'])]:f.write(str(p)+'\t'+hashlib.md5(p.read_bytes()).hexdigest()+'\n')
 PY
@@ -204,7 +225,10 @@ if [[ "${MODE}" == validate ]];then
     [[ "$(cat "${M}/submissions/${ID}.tsv")" == "$(printf '%s\t%s\t%s\t%s' "${KIND}" "${ID}" "${PATH_IN}" "${MEM_IN}")" ]]
     if [[ "${KIND}" == ARRAY ]];then manifest_validate "${PATH_IN}";fi
   done < "${M}/attempts.tsv"
-  awk -F '\t' -v m="${M}" 'NF!=4||$2!~/^[1-9][0-9]*$/||seen[$2]++{exit 1}
+  EXPECTED_A=0; EXPECTED_B=0
+  [[ -s "${M}/initial_64.tsv" ]] && EXPECTED_A=1
+  [[ -s "${M}/initial_128.tsv" ]] && EXPECTED_B=1
+  awk -F '\t' -v m="${M}" -v ea="${EXPECTED_A}" -v eb="${EXPECTED_B}" 'NF!=4||$2!~/^[1-9][0-9]*$/||seen[$2]++{exit 1}
     $1=="WATCHDOG"{if($3!="-"||$4!=0)exit 1;w++;next}
     $1!="ARRAY"||paths[$3]++{exit 1}
     $3==m"/initial_64.tsv"&&$4==64{a++;next}
@@ -213,11 +237,13 @@ if [[ "${MODE}" == validate ]];then
     $3==m"/retry_64_2.tsv"&&$4==256{next}
     $3==m"/retry_128_1.tsv"&&$4==256{next}
     $3==m"/retry_128_2.tsv"&&$4==512{next}
-    {exit 1} END{if(a!=1||b!=1||w!=1)exit 1}' "${M}/attempts.tsv"
+    {exit 1} END{if(a!=ea||b!=eb||w!=1)exit 1}' "${M}/attempts.tsv"
   exit 0
 fi
 DEPENDENCIES=""
 for MEM in 64 128;do
+  JOB=""
+  [[ -s "${M}/initial_${MEM}.tsv" ]] || continue
   if submit_array "${M}/initial_${MEM}.tsv" "${MEM}";then :;else ecoda_atomic_write "${M}/initial_submission.failure" "STATE=FAIL\n";fi
   if [[ "${JOB:-}" =~ ^[1-9][0-9]*$ ]];then DEPENDENCIES="${DEPENDENCIES:+${DEPENDENCIES}:}${JOB}";fi
 done

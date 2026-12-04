@@ -110,6 +110,93 @@
       }
     }
   },
+  "Gongsharma_cmv_old_males": {
+    "display_name": "GongSharma (healthy old males, CMV)",
+    "file_names": [
+      "SoundLife_OlderAdult_Male_CMVneg.h5ad",
+      "SoundLife_OlderAdult_Male_CMVpos.h5ad"
+    ],
+    "folder_name": "GongSharma_2024_PrePrintTBD",
+    "tissue": "Blood",
+    "normal_tissue": true,
+    "use_for_benchmark": false,
+    "use_for_supplementary_benchmark": true,
+    "use_for_batch_effect": false,
+    "columns": {
+      "sample": "specimen.specimenGuid",
+      "label": "subject.cmv",
+      "cell_type_low_res": "AIFI_L1",
+      "cell_type_high_res": "AIFI_L3"
+    },
+    "views": {
+      "benchmark_analysis": {
+        "input_file_name": [
+          "SoundLife_OlderAdult_Male_CMVneg.h5ad",
+          "SoundLife_OlderAdult_Male_CMVpos.h5ad"
+        ],
+        "output_file_name": "Gongsharma_cmv_old_males_benchmark_analysis_ECODAprocessed.h5ad",
+        "subset_vars": {}
+      }
+    }
+  },
+  "Gongsharma_cmv_young_females": {
+    "display_name": "GongSharma (healthy young females, CMV)",
+    "file_names": [
+      "SoundLife_YoungAdult_Female_CMVneg.h5ad",
+      "SoundLife_YoungAdult_Female_CMVpos.h5ad"
+    ],
+    "folder_name": "GongSharma_2024_PrePrintTBD",
+    "tissue": "Blood",
+    "normal_tissue": true,
+    "use_for_benchmark": false,
+    "use_for_supplementary_benchmark": true,
+    "use_for_batch_effect": false,
+    "columns": {
+      "sample": "specimen.specimenGuid",
+      "label": "subject.cmv",
+      "cell_type_low_res": "AIFI_L1",
+      "cell_type_high_res": "AIFI_L3"
+    },
+    "views": {
+      "benchmark_analysis": {
+        "input_file_name": [
+          "SoundLife_YoungAdult_Female_CMVneg.h5ad",
+          "SoundLife_YoungAdult_Female_CMVpos.h5ad"
+        ],
+        "output_file_name": "Gongsharma_cmv_young_females_benchmark_analysis_ECODAprocessed.h5ad",
+        "subset_vars": {}
+      }
+    }
+  },
+  "Gongsharma_cmv_old_females": {
+    "display_name": "GongSharma (healthy old females, CMV)",
+    "file_names": [
+      "SoundLife_OlderAdult_Female_CMVneg.h5ad",
+      "SoundLife_OlderAdult_Female_CMVpos.h5ad"
+    ],
+    "folder_name": "GongSharma_2024_PrePrintTBD",
+    "tissue": "Blood",
+    "normal_tissue": true,
+    "use_for_benchmark": false,
+    "use_for_supplementary_benchmark": true,
+    "use_for_batch_effect": false,
+    "columns": {
+      "sample": "specimen.specimenGuid",
+      "label": "subject.cmv",
+      "cell_type_low_res": "AIFI_L1",
+      "cell_type_high_res": "AIFI_L3"
+    },
+    "views": {
+      "benchmark_analysis": {
+        "input_file_name": [
+          "SoundLife_OlderAdult_Female_CMVneg.h5ad",
+          "SoundLife_OlderAdult_Female_CMVpos.h5ad"
+        ],
+        "output_file_name": "Gongsharma_cmv_old_females_benchmark_analysis_ECODAprocessed.h5ad",
+        "subset_vars": {}
+      }
+    }
+  },
   "Joanito": {
     "display_name": "Joanito",
     "file_names": "JoaI_2022_35773407_Nofilt_whole.rds",

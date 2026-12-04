@@ -64,7 +64,13 @@ def configured_files(config: dict, dataset: str, view: str, stage: str) -> list[
     if not isinstance(spec, dict) or "columns" in spec:
         raise ValueError(f"unknown or invalid dataset/view: {dataset}/{view}")
     value = spec.get("output_file_name") if stage in {"stage4", "stage5"} else spec.get("input_file_name")
-    if stage == "stage4" and (view != "benchmark_analysis" or entry.get("use_for_benchmark") is not True):
+    if stage == "stage4" and (
+        view != "benchmark_analysis"
+        or (
+            entry.get("use_for_benchmark") is not True
+            and entry.get("use_for_supplementary_benchmark") is not True
+        )
+    ):
         raise ValueError("Stage 4 derivatives require an eligible benchmark view")
     names = value if isinstance(value, list) else [value]
     if not names or any(not isinstance(name, str) or component(name) != name for name in names):

@@ -364,5 +364,51 @@ printf '900001;fixture\\n';exit "${rc}"
             p.render_main(control, self.root / "layout-only")
         self.assertEqual(checked, [4, 5])
 
+    def test_kidney_kpmp_cohort_v3_control_and_render(self):
+        self.assertEqual(p.COHORT_SIZE["Kidney_KPMP_full"], (283290, 80))
+        s_unc = p.row_settings("Kidney_KPMP_full", "unc_raw")
+        s_cor = p.row_settings("Kidney_KPMP_full", "cor_harmony")
+        self.assertEqual(s_unc["sample"], "specimen")
+        self.assertEqual(s_unc["biology"], "condition.l1")
+        self.assertEqual(s_unc["author"], "subclass.l1")
+        self.assertEqual(s_unc["batch"], "suspension_type")
+        self.assertEqual(s_cor["pc"], "X_pca_harmony_batch_effect_corrected_hvg2000")
+        self.assertEqual(s_cor["leiden"], "leiden_res_2_batch_effect_corrected_hvg2000_harmony")
+        artifacts = []
+        stats = {"Kidney_KPMP_full": {}}
+        for rep, s in (("unc_raw", s_unc), ("cor_harmony", s_cor)):
+            path = self.root / f"Kidney_{rep}.h5ad"
+            path.write_bytes(b"synthetic kidney parent metadata only")
+            proof = dict(PATH=str(path), MD5=p.digest(path, "md5"), SIZE=str(path.stat().st_size))
+            record = dict(proof, STATE="PUBLISHED", PRODUCER="stage3", RUN_ID="stage3_confounds_20261108_v3")
+            owner = dict(PATH=str(path), STATE="OK", STAGE="stage3", RUN_ID=record["RUN_ID"])
+            w = dict(path=str(path), size=path.stat().st_size, md5=proof["MD5"], record_fields=record, owner_fields=owner)
+            for key, values in [("proof", proof), ("record", record), ("owner", owner)]:
+                file = self.root / f"kidney_{rep}.{key}"
+                file.write_text("".join(k + "=" + v + "\n" for k, v in values.items()))
+                w[key] = dict(path=str(file), sha256=p.digest(file), size=file.stat().st_size)
+            artifacts.append(dict(dataset="Kidney_KPMP_full", view=s["view"], scratch=w))
+            stats["Kidney_KPMP_full"][s["view"]] = {k: getattr(path.stat(), k) for k in ("st_dev", *p.STAT)}
+        receipt = self.root / "kidney_receipt.json"; receipt.write_text(json.dumps(dict(artifacts=artifacts)))
+        review = self.root / "kidney_review.json"; review.write_text(json.dumps(dict(status="APPROVED_SELECTED_ARTIFACT_REUSE", receipt_sha256=p.digest(receipt), original_gate_status="FAILED", failed_gate_released=False)))
+        control = dict(schema="ecoda_singlecell_batch_cohort_v3", datasets=["Kidney_KPMP_full"],
+                       stage3_receipt=dict(path=str(receipt), sha256=p.digest(receipt)),
+                       stage3_review=dict(path=str(review), sha256=p.digest(review)), parent_stats=stats)
+        with patch.object(p, "RECEIPT_SHA", p.digest(receipt)), patch.object(p, "REVIEW_SHA", p.digest(review)):
+            checked = p.guard_control(control)
+            self.assertEqual(set(checked), {("Kidney_KPMP_full", "unc_raw"), ("Kidney_KPMP_full", "cor_harmony")})
+        frame = pd.DataFrame(dict(cell_id=[f"k{i}" for i in range(40)], Sample=[f"S{i % 4}" for i in range(40)],
+            author_cell_type=[f"CT{i % 3}" for i in range(40)], biological_label=["AKI" if i % 2 else "Ref" for i in range(40)],
+            batch_label=["cell" if i % 2 else "nucleus" for i in range(40)], leiden2=[str(i % 5) for i in range(40)],
+            PC1=np.arange(40, dtype=float), PC2=np.arange(40, dtype=float) / 2, UMAP1=np.arange(40, dtype=float) / 3, UMAP2=np.arange(40, dtype=float) / 4))
+        metrics = dict(cells=283290, source_columns=s_unc, batch=dict(scaled_cellwise_mean=.25), cell_type=dict(scaled_cellwise_mean=.85))
+        disp_control = dict(schema="ecoda_singlecell_cohort_display_control_v2", status="APPROVED_LOCAL_MAIN_DISPLAY_EXTRACTS",
+                            rows=[dict(dataset="Kidney_KPMP_full", representation=r) for r in p.REPRESENTATIONS])
+        with patch.object(p, "load_display", side_effect=lambda row: (frame.copy(), copy.deepcopy(metrics))):
+            p.render_main(disp_control, self.root / "kidney_rendered")
+        report = json.loads((self.root / "kidney_rendered/render_manifest.json").read_text())
+        self.assertEqual([f["dataset"] for f in report["figures"]], ["Kidney_KPMP_full", "Kidney_KPMP_full"])
+        self.assertEqual([f["geometry"] for f in report["figures"]], ["PCA", "UMAP"])
+
 
 if __name__ == "__main__": unittest.main()

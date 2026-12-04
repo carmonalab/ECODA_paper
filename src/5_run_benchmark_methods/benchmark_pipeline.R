@@ -1232,7 +1232,8 @@ run_mofa_hpc <- function(
   results_dir,
   ds,
   force = FALSE,
-  log_file = NULL
+  log_file = NULL,
+  combos = NULL
 ) {
   local_variant_time <- function(value) {
     if (!is.list(value)) {
@@ -1255,11 +1256,17 @@ run_mofa_hpc <- function(
     validate_hpc_timing_bundle(value, "Pseudobulk variant")
     as.numeric(value[["shared_time_secs"]])
   }
-  combos <- c(
+  all_combos <- c(
     paste0("MOFA_hvg2000_factors", c(2, 3, 5, 10, 15)),
     "MOFA_hvg1000_factors15",
     "MOFA_hvg3000_factors15"
   )
+  if (is.null(combos)) {
+    combos <- all_combos
+  } else {
+    unknown <- setdiff(combos, all_combos)
+    if (length(unknown)) stop("Unknown MOFA combo(s): ", paste(unknown, collapse = ", "))
+  }
   n_samples <- length(labels)
 
   results <- list()
@@ -1979,13 +1986,20 @@ run_scitd_hpc <- function(
   results_dir,
   ds,
   force = FALSE,
-  log_file = NULL
+  log_file = NULL,
+  combos = NULL
 ) {
-  combos <- c(
+  all_combos <- c(
     paste0("scITD_hvg2000_factors", c(2, 3, 5, 10, 15)),
     "scITD_hvg1000_factors5",
     "scITD_hvg3000_factors5"
   )
+  if (is.null(combos)) {
+    combos <- all_combos
+  } else {
+    unknown <- setdiff(combos, all_combos)
+    if (length(unknown)) stop("Unknown scITD combo(s): ", paste(unknown, collapse = ", "))
+  }
   n_samples <- length(unique(seurat@meta.data[[sample_col]]))
 
   results <- list()

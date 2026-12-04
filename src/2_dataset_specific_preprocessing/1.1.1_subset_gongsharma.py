@@ -82,8 +82,8 @@ def build_keep_mask(adata, group_col, max_cells=MAX_CELLS_PER_SAMPLE, seed=SEED)
     return keep
 
 
-def cap_file(path, group_col):
-    print(f"=== Capping {path.name} ===", flush=True)
+def cap_file(path, group_col, ds_name=DS_NAME):
+    print(f"=== Capping {path.name} ({ds_name}) ===", flush=True)
     adata = sc.read_h5ad(str(path), backed="r")
     n_before = adata.n_obs
     n_samples = adata.obs[group_col].nunique()
@@ -108,23 +108,29 @@ def cap_file(path, group_col):
         f"({n_samples} samples, max {max_before:,} -> {max_after:,}/sample)",
         flush=True,
     )
-    expected = EXPECTED_CELLS_AFTER_CAP.get(path.name)
-    if expected is not None and n_after != expected:
-        print(
-            f"  WARNING: expected {expected:,} cells after cap — check against "
-            "the NAS historical artifact Gongsharma_cmv_young_males.h5ad.",
-            flush=True,
-        )
+    if ds_name == DS_NAME:
+        expected = EXPECTED_CELLS_AFTER_CAP.get(path.name)
+        if expected is not None and n_after != expected:
+            print(
+                f"  WARNING: expected {expected:,} cells after cap — check against "
+                "the NAS historical artifact Gongsharma_cmv_young_males.h5ad.",
+                flush=True,
+            )
     return n_after
 
 
 def main():
-    default_data_dir = os.environ.get("HPC_SCRATCH_DIR")
+    default_scratch_dir = os.environ.get("HPC_SCRATCH_DIR")
     parser = argparse.ArgumentParser(
         description=(
             "Cap each sample of the staged GongSharma SoundLife h5ads at "
             "5000 cells (seed 42), overwriting them in place."
         )
+    )
+    parser.add_argument(
+        "--ds_name",
+        default=DS_NAME,
+        help=f"Dataset key in datasets.json (default: {DS_NAME}).",
     )
     parser.add_argument(
         "--config_path",
@@ -133,39 +139,44 @@ def main():
     )
     parser.add_argument(
         "--data_dir",
-        default=None if not default_data_dir else str(Path(default_data_dir) / DS_NAME / "data"),
-        help=(
-            f"Directory holding the staged input files "
-            f"(default: ${{HPC_SCRATCH_DIR}}/{DS_NAME}/data)."
-        ),
+        default=None,
+        help="Directory holding the staged input files (default: ${HPC_SCRATCH_DIR}/<ds_name>/data).",
     )
     args = parser.parse_args()
+    ds_name = args.ds_name
 
     config_path = Path(args.config_path)
     if not config_path.is_absolute():
         config_path = Path.cwd() / config_path
     config = read_datasets_json(str(config_path))
 
-    entry = config.get(DS_NAME)
+    entry = config.get(ds_name)
     if entry is None:
-        raise KeyError(f"Dataset {DS_NAME!r} not found in {config_path}.")
+        raise KeyError(f"Dataset {ds_name!r} not found in {config_path}.")
 
     file_names = entry.get("file_names")
-    if not isinstance(file_names, list) or sorted(file_names) != sorted(EXPECTED_FILE_NAMES):
-        raise ValueError(
-            f"Unexpected file_names for {DS_NAME}: {file_names!r} — expected exactly "
-            f"{EXPECTED_FILE_NAMES!r}. The staged inputs drifted; re-check datasets.json "
-            "before capping."
-        )
+    if ds_name == DS_NAME:
+        if not isinstance(file_names, list) or sorted(file_names) != sorted(EXPECTED_FILE_NAMES):
+            raise ValueError(
+                f"Unexpected file_names for {ds_name}: {file_names!r} — expected exactly "
+                f"{EXPECTED_FILE_NAMES!r}. The staged inputs drifted; re-check datasets.json "
+                "before capping."
+            )
+    elif not isinstance(file_names, list) or not file_names:
+        raise ValueError(f"Expected non-empty file_names list for {ds_name}: {file_names!r}")
+
     group_col = entry.get("sample_col")
     if not group_col:
-        raise ValueError(f"No columns.sample for {DS_NAME} in {config_path}.")
+        raise ValueError(f"No columns.sample for {ds_name} in {config_path}.")
 
-    if args.data_dir is None:
+    data_dir_arg = args.data_dir
+    if data_dir_arg is None and default_scratch_dir:
+        data_dir_arg = str(Path(default_scratch_dir) / ds_name / "data")
+    if data_dir_arg is None:
         parser.error(
             "--data_dir required (HPC_SCRATCH_DIR unset): pass the staged-data dir explicitly."
         )
-    data_dir = Path(args.data_dir)
+    data_dir = Path(data_dir_arg)
     missing = [n for n in file_names if not (data_dir / n).exists()]
     if missing:
         raise FileNotFoundError(
@@ -175,21 +186,24 @@ def main():
 
     total_after = 0
     for name in file_names:
-        total_after += cap_file(data_dir / name, group_col)
+        total_after += cap_file(data_dir / name, group_col, ds_name=ds_name)
 
-    if total_after != EXPECTED_TOTAL_AFTER_CAP:
-        print(
-            f"WARNING: total after cap = {total_after:,} cells, expected "
-            f"{EXPECTED_TOTAL_AFTER_CAP:,} (NAS historical artifact) — investigate "
-            "before re-running the preprocess array.",
-            flush=True,
-        )
+    if ds_name == DS_NAME:
+        if total_after != EXPECTED_TOTAL_AFTER_CAP:
+            print(
+                f"WARNING: total after cap = {total_after:,} cells, expected "
+                f"{EXPECTED_TOTAL_AFTER_CAP:,} (NAS historical artifact) — investigate "
+                "before re-running the preprocess array.",
+                flush=True,
+            )
+        else:
+            print(
+                f"Total after cap: {total_after:,} cells "
+                f"(expected {EXPECTED_TOTAL_AFTER_CAP:,}) — OK.",
+                flush=True,
+            )
     else:
-        print(
-            f"Total after cap: {total_after:,} cells "
-            f"(expected {EXPECTED_TOTAL_AFTER_CAP:,}) — OK.",
-            flush=True,
-        )
+        print(f"Total after cap for {ds_name}: {total_after:,} cells — OK.", flush=True)
 
 
 if __name__ == "__main__":

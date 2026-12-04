@@ -167,6 +167,15 @@ case "${EXECUTOR}" in
   python)
     "${PYTHON_BIN}" "${WORKER_SCRIPT}"
     ;;
+  python_gongsharma)
+    case "${STEP}" in
+      gongsharma_cap_old_males) GONG_DS="Gongsharma_cmv_old_males" ;;
+      gongsharma_cap_young_females) GONG_DS="Gongsharma_cmv_young_females" ;;
+      gongsharma_cap_old_females) GONG_DS="Gongsharma_cmv_old_females" ;;
+      *) fail "unsupported GongSharma cap step: ${STEP}" ;;
+    esac
+    "${PYTHON_BIN}" "${WORKER_SCRIPT}" --ds_name "${GONG_DS}"
+    ;;
   python_module)
     if [[ "${ECODA_RUNTIME_IN_CONTAINER:-0}" != "1" ]]; then
       module load GCCcore/12.2.0

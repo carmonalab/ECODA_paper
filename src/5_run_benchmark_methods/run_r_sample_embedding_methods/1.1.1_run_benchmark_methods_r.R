@@ -75,8 +75,8 @@ selected_composition_variants <- if (is.null(args[["composition_variants"]])) NU
 hr_composition_only <- !is.null(selected_composition_variants)
 combo_supplied <- !is.null(args[["combo"]])
 combo_token <- args[["combo"]]
-if (combo_supplied && method != "gloscope") {
-  stop("--combo is only supported for method gloscope")
+if (combo_supplied && !method %in% c("gloscope", "mofa", "scitd")) {
+  stop("--combo is only supported for methods gloscope, mofa, or scitd")
 }
 
 # A combo shard is intentionally ordinary-only. Batch-effect GloScope keeps
@@ -114,7 +114,7 @@ if (!is.null(analysis_pass) && !analysis_pass %in% c("uncorrected", "corrected")
   stop("Unknown analysis pass: ", analysis_pass)
 }
 if (combo_supplied && !is.null(analysis_pass)) {
-  stop("--combo is only supported for ordinary GloScope runs")
+  stop("--combo is only supported for ordinary benchmark runs")
 }
 cache_stem <- if (is.null(analysis_pass)) {
   ds
@@ -619,6 +619,12 @@ if (method == "gloscope") {
   dir.create(args$pseudobulk_dir, showWarnings = FALSE, recursive = TRUE)
   requested_pb_variants <- if (!is.null(selected_pb_variants)) {
     intersect(selected_pb_variants, PB_VARIANT_NAMES)
+  } else if (method == "mofa" && combo_supplied) {
+    mofa_hvg <- sub("^(hvg[0-9]+)_factors[0-9]+$", "\\1", combo_token)
+    if (!mofa_hvg %in% PB_VARIANT_NAMES) {
+      stop("Unsupported MOFA combo token: ", combo_token)
+    }
+    mofa_hvg
   } else if (method == "mofa") {
     c("hvg1000", "hvg2000", "hvg3000")
   } else if (is.null(analysis_pass)) {
@@ -626,11 +632,18 @@ if (method == "gloscope") {
   } else {
     "hvg2000"
   }
+  pb_dir_for_call <- if (method == "mofa" && combo_supplied) {
+    tmp_pb <- tempfile("mofa_pb_")
+    dir.create(tmp_pb, showWarnings = FALSE, recursive = TRUE)
+    tmp_pb
+  } else {
+    args$pseudobulk_dir
+  }
   pb_variants <- if (!length(requested_pb_variants)) list() else load_pb_variants(
     seurat = NULL,
     sample_col = sample_col,
     hvg_rank_genes = hvg_rank_genes,
-    pseudobulk_dir = args$pseudobulk_dir,
+    pseudobulk_dir = pb_dir_for_call,
     ds = ds,
     force = force,
     log_file = args$log_file,
@@ -774,7 +787,8 @@ results <- switch(
     results_dir = args$results_dir,
     ds = ds,
     force = force,
-    log_file = args$log_file
+    log_file = args$log_file,
+    combos = if (combo_supplied) paste0("MOFA_", combo_token) else NULL
   ),
   pseudobulk = run_pseudobulk_hpc(
     labels = labels,
@@ -803,7 +817,8 @@ results <- switch(
     hvg_sets = make_hvg_sets(hvg_rank_genes),
     sample_col = sample_col,
     results_dir = args$results_dir, ds = ds,
-    force = force, log_file = args$log_file
+    force = force, log_file = args$log_file,
+    combos = if (combo_supplied) paste0("scITD_", combo_token) else NULL
   ),
   composition = run_composition_methods_hpc(
     labels, metadata, pca_emb, pb_variants[["hvg2000"]], obs,
@@ -845,7 +860,7 @@ if (hr_composition_only) {
   )
 } else if (combo_supplied) {
   message(
-    "Saved GloScope combo ", combo_token,
+    "Saved ", method, " combo ", combo_token,
     " per-combo bundle/cache; method-level RDS deferred to consolidation"
   )
 } else {

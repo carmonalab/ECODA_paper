@@ -29,6 +29,8 @@ TOKENS = {
     "pseudobulk": (*PB, *CT_HR),
     "composition": AUTHOR_HR,
     "gloscope": ("hvg2000_pcadims10", "hvg2000_pcadims30", "hvg2000_pcadims50", "hvg1000_pcadims30", "hvg3000_pcadims30"),
+    "mofa": ("hvg2000_factors15",),
+    "scitd": ("hvg2000_factors5",),
     "mrvi": ("hvg1000", "hvg2000", "hvg3000"),
     "scpoli": ("hvg2000_lowres_dims15", *(f"hvg2000_highres_dims{n}" for n in (2, 3, 5, 10, 15)), "hvg1000_highres_dims15", "hvg3000_highres_dims15"),
     "pilot": ("hvg2000_lowres", "hvg1000_highres", "hvg2000_highres", "hvg3000_highres"),
@@ -129,6 +131,10 @@ def selected_files(dataset: str, method: str, tokens: tuple[str, ...]) -> list[s
             files.append(f"results/{dataset}_{token}.rds")
         elif method == "gloscope":
             files.append(f"results/{dataset}_GloScope_{token}.rds")
+        elif method == "mofa":
+            files.append(f"results/{dataset}_MOFA_{token}.rds")
+        elif method == "scitd":
+            files.append(f"results/{dataset}_scITD_{token}.rds")
         elif method == "mrvi":
             files.append(f"embeddings/{dataset}_{token}_mrvi_dists.feather")
         elif method == "scpoli":

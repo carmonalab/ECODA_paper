@@ -14,6 +14,9 @@ cd "${PROJECT_ROOT}"
 stage2_step_table() {
   printf '%s\n' \
     "gongsharma_cap|gongsharma_cap|02:00:00|4|128G|python|1.1.1_subset_gongsharma.py|${HPC_SCRATCH_DIR}/Gongsharma_cmv_young_males/data/SoundLife_YoungAdult_Male_CMVneg.h5ad;${HPC_SCRATCH_DIR}/Gongsharma_cmv_young_males/data/SoundLife_YoungAdult_Male_CMVpos.h5ad|-" \
+    "gongsharma_cap_old_males|gongsharma_cap_om|02:00:00|4|128G|python_gongsharma|1.1.1_subset_gongsharma.py|${HPC_SCRATCH_DIR}/Gongsharma_cmv_old_males/data/SoundLife_OlderAdult_Male_CMVneg.h5ad;${HPC_SCRATCH_DIR}/Gongsharma_cmv_old_males/data/SoundLife_OlderAdult_Male_CMVpos.h5ad|-" \
+    "gongsharma_cap_young_females|gongsharma_cap_yf|02:00:00|4|128G|python_gongsharma|1.1.1_subset_gongsharma.py|${HPC_SCRATCH_DIR}/Gongsharma_cmv_young_females/data/SoundLife_YoungAdult_Female_CMVneg.h5ad;${HPC_SCRATCH_DIR}/Gongsharma_cmv_young_females/data/SoundLife_YoungAdult_Female_CMVpos.h5ad|-" \
+    "gongsharma_cap_old_females|gongsharma_cap_of|02:00:00|4|128G|python_gongsharma|1.1.1_subset_gongsharma.py|${HPC_SCRATCH_DIR}/Gongsharma_cmv_old_females/data/SoundLife_OlderAdult_Female_CMVneg.h5ad;${HPC_SCRATCH_DIR}/Gongsharma_cmv_old_females/data/SoundLife_OlderAdult_Female_CMVpos.h5ad|-" \
     "combinedpbmc|combine_pbmc|01:00:00|16|256G|python_module|1.2.1_create_combinedpbmc_dataset.py|${HPC_SCRATCH_DIR}/CombinedPBMC/data/combined_pbmc.h5ad|gongsharma_cap" \
     "joanito|joanito_prep|01:00:00|4|64G|r|1.3.1_prepare_joanito.R|${HPC_SCRATCH_DIR}/Joanito/data/@JOANITO_INPUT;${HPC_SCRATCH_DIR}/_debug/data/JoaI_2022_35773407_debug_5samples.h5ad|-" \
     "kfoury_lowres_ct|kfoury_lowres_ct|01:00:00|4|64G|r|1.4.1_create_kfoury_lowres_ct.R|${HPC_SCRATCH_DIR}/Kfoury/data/Kfoury_2021_34719426.rds|-" \
@@ -554,7 +557,7 @@ if [[ ${alzheimer_dataset_requested} -eq 0 && -n "${DATASETS_ARG}" ]]; then
     keep=0
     for ds in "${DATASET_NAMES[@]}"; do
       case "${step}:${ds}" in
-        gongsharma_cap:Gongsharma_cmv_young_males|gongsharma_cap:CombinedPBMC|combinedpbmc:CombinedPBMC|joanito:Joanito|joanito:_debug|kfoury_lowres_ct:Kfoury|myocardial_counts:Myocardial_infarction|bassez_cellsubtype:Bassez|bassez_h5ad_metadata:Bassez) keep=1 ;;
+        gongsharma_cap:Gongsharma_cmv_young_males|gongsharma_cap:CombinedPBMC|gongsharma_cap_old_males:Gongsharma_cmv_old_males|gongsharma_cap_young_females:Gongsharma_cmv_young_females|gongsharma_cap_old_females:Gongsharma_cmv_old_females|combinedpbmc:CombinedPBMC|joanito:Joanito|joanito:_debug|kfoury_lowres_ct:Kfoury|myocardial_counts:Myocardial_infarction|bassez_cellsubtype:Bassez|bassez_h5ad_metadata:Bassez) keep=1 ;;
       esac
     done
     [[ ${keep} -eq 1 ]] && FILTERED_STEPS+=("${step}")

@@ -358,7 +358,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         entry = read_datasets_json(args.config, view=args.view)[args.dataset]
-        enabled = entry["use_for_benchmark"] if args.view == "benchmark_analysis" else entry["use_for_batch_effect"]
+        raw_entry = json.loads(Path(args.config).read_text()).get(args.dataset, {})
+        enabled = (
+            bool(entry["use_for_benchmark"])
+            or bool(raw_entry.get("use_for_supplementary_benchmark"))
+        ) if args.view == "benchmark_analysis" else bool(entry["use_for_batch_effect"])
         if not enabled:
             raise ValueError(f"dataset is not enabled for {args.view}: {args.dataset}")
         view = entry["views"][args.view]

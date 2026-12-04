@@ -29,12 +29,14 @@ OUTPUTS = ("embedding.h5ad", "metrics.json", "display.feather", "pilot_pca.pdf",
 BULK_OUTPUTS = ("embedding.h5ad", "metrics.json", "display.feather", "phases.json")
 DATASETS = ("Alzheimer", "Breast_cancer", "Covid19_PBMC", "Joanito", "Lupus_PBMC", "Stephenson")
 COHORT_SIZE = {"Alzheimer": (1305022, 101), "Breast_cancer": (114579, 33), "Covid19_PBMC": (254174, 44),
-               "Joanito": (252519, 124), "Lupus_PBMC": (458785, 94), "Stephenson": (543080, 110)}
+               "Joanito": (252519, 124), "Kidney_KPMP_full": (283290, 80), "Lupus_PBMC": (458785, 94),
+               "Stephenson": (543080, 110)}
+SUPPORTED_DATASETS = tuple(COHORT_SIZE)
 REPRESENTATIONS = ("unc_raw", "cor_harmony")
 
 
 def row_settings(dataset, representation):
-    need(dataset in DATASETS and representation in REPRESENTATIONS, "Unsupported main representation")
+    need(dataset in SUPPORTED_DATASETS and representation in REPRESENTATIONS, "Unsupported main representation")
     config = json.loads(regular(Path(os.environ["ECODA_SOURCE_ROOT"]) / "datasets.json").read_text())
     row = config[dataset]; corrected = representation == "cor_harmony"
     view = "batch_effect_corrected" if corrected else VIEW
@@ -102,7 +104,7 @@ def fields(raw):
 
 
 def source_guard(c, dataset=DATASET, representation="unc_raw"):
-    bulk = c["schema"] == "ecoda_singlecell_batch_main_v2"
+    bulk = c["schema"] in ("ecoda_singlecell_batch_main_v2", "ecoda_singlecell_batch_cohort_v3")
     need(bulk or c["schema"] == "ecoda_singlecell_breast_unc_pilot_v1", "Wrong geometry control")
     settings = row_settings(dataset, representation)
     need(c["stage3_receipt"]["sha256"] == RECEIPT_SHA and c["stage3_review"]["sha256"] == REVIEW_SHA, "Unreviewed Stage3 source")
@@ -136,6 +138,14 @@ def source_guard(c, dataset=DATASET, representation="unc_raw"):
 
 
 def guard_control(c):
+    if c["schema"] == "ecoda_singlecell_batch_cohort_v3":
+        raw_datasets = c.get("datasets")
+        need(isinstance(raw_datasets, list) and len(raw_datasets) >= 1
+             and len(set(raw_datasets)) == len(raw_datasets)
+             and all(d in SUPPORTED_DATASETS for d in raw_datasets), "Invalid cohort_v3 dataset scope")
+        active = tuple(raw_datasets)
+        need(set(c["parent_stats"]) == set(active) and all(set(c["parent_stats"][d]) == {VIEW, "batch_effect_corrected"} for d in active), "Exact cohort_v3 parent scope required")
+        return {(d, r): source_guard(c, d, r) for d in active for r in REPRESENTATIONS}
     if c["schema"] != "ecoda_singlecell_batch_main_v2": return {(DATASET, "unc_raw"): source_guard(c)}
     need(set(c["parent_stats"]) == set(DATASETS) and all(set(c["parent_stats"][d]) == {VIEW, "batch_effect_corrected"} for d in DATASETS), "Exact twelve parent scope required")
     return {(d, r): source_guard(c, d, r) for d in DATASETS for r in REPRESENTATIONS}
@@ -326,7 +336,7 @@ def produce(c, output, run_id, dataset=None, representation=None):
     bulk = dataset is not None or representation is not None
     need(output.is_absolute() and output.resolve() == output and not output.exists() and not output.is_symlink(), "Output is canonical and create-only")
     if bulk:
-        need(c["schema"] == "ecoda_singlecell_batch_main_v2" and (dataset, representation) != (DATASET, "unc_raw"), "Published Breast UNC is excluded from bulk compute")
+        need(c["schema"] in ("ecoda_singlecell_batch_main_v2", "ecoda_singlecell_batch_cohort_v3") and (dataset, representation) != (DATASET, "unc_raw"), "Published Breast UNC is excluded from bulk compute")
         settings = row_settings(dataset, representation); before = guard_control(c); entry = before[(dataset, representation)][0]
     else:
         need(c["schema"] == "ecoda_singlecell_breast_unc_pilot_v1", "Bulk control requires explicit row selectors")
@@ -409,7 +419,7 @@ def validate_output(c, output, run_id, dataset=None, representation=None):
     from anndata.io import read_elem
     bulk = dataset is not None or representation is not None
     if bulk:
-        need(c["schema"] == "ecoda_singlecell_batch_main_v2" and (dataset, representation) != (DATASET, "unc_raw"), "Bulk row scope differs")
+        need(c["schema"] in ("ecoda_singlecell_batch_main_v2", "ecoda_singlecell_batch_cohort_v3") and (dataset, representation) != (DATASET, "unc_raw"), "Bulk row scope differs")
         settings = row_settings(dataset, representation); before = guard_control(c); entry = before[(dataset, representation)][0]
     else:
         settings = None; entry, before = source_guard(c)
@@ -474,7 +484,7 @@ def load_display(row):
         ref = row[name]; p = regular(ref["path"])
         need(p.stat().st_size <= limit and reviewed[ref["source_path"]]["md5"] == ref["md5"] == digest(p, "md5"), "Unreviewed display/metrics bytes")
     metrics = json.loads(Path(row["metrics"]["path"]).read_text())
-    need(row["dataset"] in DATASETS and row["representation"] in REPRESENTATIONS, "Unexpected display row")
+    need(row["dataset"] in SUPPORTED_DATASETS and row["representation"] in REPRESENTATIONS, "Unexpected display row")
     view = "batch_effect_corrected" if row["representation"] == "cor_harmony" else VIEW
     expected_pc = ("X_pca_harmony_" if row["representation"] == "cor_harmony" else "X_pca_") + view + "_hvg2000"
     need(metrics["dataset"] == row["dataset"] and metrics["run_id"] == review["run_id"] and metrics["dimensions"] == 50
@@ -506,11 +516,14 @@ def render_main(c, output):
     from matplotlib.lines import Line2D
     import numpy as np
     import pandas as pd
-    need(c["schema"] == "ecoda_singlecell_main_display_control_v1" and c["status"] == "APPROVED_LOCAL_MAIN_DISPLAY_EXTRACTS", "Local display control not approved")
-    expected = [(d, r) for d in DATASETS for r in REPRESENTATIONS]
-    need([(r["dataset"], r["representation"]) for r in c["rows"]] == expected and not output.exists() and output.resolve() == output, "Exact twelve display rows/fresh output required")
+    cohort_mode = c["schema"] == "ecoda_singlecell_cohort_display_control_v2"
+    need((cohort_mode or c["schema"] == "ecoda_singlecell_main_display_control_v1") and c["status"] == "APPROVED_LOCAL_MAIN_DISPLAY_EXTRACTS", "Local display control not approved")
+    active_datasets = list(dict.fromkeys(r["dataset"] for r in c["rows"])) if cohort_mode else list(DATASETS)
+    need(len(active_datasets) >= 1 and all(d in SUPPORTED_DATASETS for d in active_datasets), "Unsupported local display dataset")
+    expected = [(d, r) for d in active_datasets for r in REPRESENTATIONS]
+    need([(r["dataset"], r["representation"]) for r in c["rows"]] == expected and not output.exists() and output.resolve() == output, "Exact display rows/fresh output required")
     output.mkdir(); manifest = []
-    for dataset in DATASETS:
+    for dataset in active_datasets:
         refs = [r for r in c["rows"] if r["dataset"] == dataset]
         loaded = [load_display(r) for r in refs]; frames = [v[0] for v in loaded]; summaries = [v[1] for v in loaded]
         ids = sorted(frames[0].cell_id); need(set(ids) == set(frames[1].cell_id), "Representation display ID sets differ")
@@ -573,7 +586,7 @@ def main():
     if a.memory_preflight: print(json.dumps(memory_preflight(c), indent=2)); return
     if a.check_control:
         need(not a.dataset and not a.representation, "Control check has no row selectors"); guard_control(c)
-        print("SINGLECELL_MAIN12_CONTROL_OK_NO_VALUES_READ" if c["schema"] == "ecoda_singlecell_batch_main_v2" else "BREAST_UNC_PILOT_CONTROL_OK_NO_VALUES_READ"); return
+        print("SINGLECELL_MAIN12_CONTROL_OK_NO_VALUES_READ" if c["schema"] == "ecoda_singlecell_batch_main_v2" else "SINGLECELL_COHORT_CONTROL_OK_NO_VALUES_READ" if c["schema"] == "ecoda_singlecell_batch_cohort_v3" else "BREAST_UNC_PILOT_CONTROL_OK_NO_VALUES_READ"); return
     need(a.output and a.run_id, "Explicit run/output required")
     need(bool(a.dataset) == bool(a.representation), "Both row selectors are required")
     if a.validate_output: validate_output(c, Path(a.output), a.run_id, a.dataset, a.representation)

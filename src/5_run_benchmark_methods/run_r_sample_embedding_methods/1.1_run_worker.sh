@@ -184,7 +184,7 @@ if [[ -n "${ROW_COMBO:-}" ]]; then
     exit 1
   }
   if ecoda_stage5_requested_active && [[ "${METHOD}" != gloscope ]]; then
-    case "${METHOD}" in prepare_pseudobulk|pseudobulk|composition) ;; *) exit 1 ;; esac
+    case "${METHOD}" in prepare_pseudobulk|pseudobulk|composition|mofa|scitd) ;; *) exit 1 ;; esac
   else
   case "${METHOD}:${ROW_COMBO}" in
     gloscope:hvg2000_pcadims10|gloscope:hvg2000_pcadims30|gloscope:hvg2000_pcadims50|\
@@ -350,7 +350,7 @@ ANALYSIS_PASS_FLAG=()
 [[ -n "${ANALYSIS_PASS:-}" ]] && ANALYSIS_PASS_FLAG=(--analysis_pass "${ANALYSIS_PASS}")
 COMBO_FLAG=()
 if [[ -n "${ROW_COMBO:-}" ]]; then
-  if [[ "${METHOD}" == gloscope ]]; then
+  if [[ "${METHOD}" == gloscope || "${METHOD}" == mofa || "${METHOD}" == scitd ]]; then
     COMBO_FLAG=(--combo "${ROW_COMBO}")
   elif [[ "${METHOD}" == composition ]]; then
     COMBO_FLAG=(--composition_variants "${ROW_COMBO}")

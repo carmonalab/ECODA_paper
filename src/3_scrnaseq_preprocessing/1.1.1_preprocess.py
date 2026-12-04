@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import sys
 import numpy as np
@@ -637,6 +638,7 @@ def main(config_path, input_dir, output_dir, ds_name=None, force=False, view=Non
     if view is not None and view not in allowed_views:
         raise ValueError(f"Unknown preprocessing view: {view}")
     config = read_datasets_json(config_path, view=view)
+    raw_config = json.loads(Path(config_path).read_text())
     if view is not None and not any(entry.get("views") for entry in config.values()):
         raise ValueError(f"No dataset declares preprocessing view: {view}")
 
@@ -666,7 +668,13 @@ def main(config_path, input_dir, output_dir, ds_name=None, force=False, view=Non
                     f"Dataset {current_ds} declares {view_name} but "
                     "use_for_batch_effect is false"
                 )
-            if view_name == "benchmark_analysis" and not entry.get("use_for_benchmark"):
+            supplementary_benchmark_ok = (
+                ds_name == current_ds
+                and bool(raw_config.get(current_ds, {}).get("use_for_supplementary_benchmark"))
+            )
+            if view_name == "benchmark_analysis" and not (
+                entry.get("use_for_benchmark") or supplementary_benchmark_ok
+            ):
                 raise ValueError(f"Dataset {current_ds} is not enabled for benchmark processing")
 
             input_file_name = view_info.get("input_file")
