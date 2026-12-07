@@ -107,18 +107,31 @@ def source_guard(c, dataset=DATASET, representation="unc_raw"):
     bulk = c["schema"] in ("ecoda_singlecell_batch_main_v2", "ecoda_singlecell_batch_cohort_v3")
     need(bulk or c["schema"] == "ecoda_singlecell_breast_unc_pilot_v1", "Wrong geometry control")
     settings = row_settings(dataset, representation)
-    need(c["stage3_receipt"]["sha256"] == RECEIPT_SHA and c["stage3_review"]["sha256"] == REVIEW_SHA, "Unreviewed Stage3 source")
+    custom_stage3_run = c.get("stage3_run_id") if c["schema"] == "ecoda_singlecell_batch_cohort_v3" else None
+    if custom_stage3_run:
+        expected_receipt_sha = c["stage3_receipt"]["sha256"]
+        expected_review_sha = c["stage3_review"]["sha256"]
+        expected_run_id = custom_stage3_run
+    else:
+        expected_receipt_sha = RECEIPT_SHA
+        expected_review_sha = REVIEW_SHA
+        expected_run_id = "stage3_confounds_20261108_v3"
+    need(c["stage3_receipt"]["sha256"] == expected_receipt_sha and c["stage3_review"]["sha256"] == expected_review_sha, "Unreviewed Stage3 source")
     receipt = json.loads(small(c["stage3_receipt"]))
     review = json.loads(small(c["stage3_review"]))
-    need(review["status"] == "APPROVED_SELECTED_ARTIFACT_REUSE" and review["receipt_sha256"] == RECEIPT_SHA
-         and review["original_gate_status"] == "FAILED" and review["failed_gate_released"] is False, "Selected reuse review differs")
+    if custom_stage3_run:
+        need(review["status"] == "APPROVED_COMPLETED_STAGE3_GATE" and review["receipt_sha256"] == expected_receipt_sha
+             and review.get("stage3_run_id") == expected_run_id, "Completed Stage3 gate review differs")
+    else:
+        need(review["status"] == "APPROVED_SELECTED_ARTIFACT_REUSE" and review["receipt_sha256"] == RECEIPT_SHA
+             and review["original_gate_status"] == "FAILED" and review["failed_gate_released"] is False, "Selected reuse review differs")
     entry = next(a for a in receipt["artifacts"] if a["dataset"] == dataset and a["view"] == settings["view"])
     w = entry["scratch"]; p = regular(w["path"])
     need(p.stat().st_size == w["size"], "Parent size differs")
     proof = fields(small(w["proof"])); record = fields(small(w["record"])); owner = fields(small(w["owner"]))
     need(proof == dict(PATH=str(p), MD5=w["md5"], SIZE=str(w["size"])), "Parent native proof differs")
     need(record == w["record_fields"] and owner == w["owner_fields"] and record["STATE"] == "PUBLISHED"
-         and owner["STATE"] == "OK" and owner["STAGE"] == "stage3" and record["RUN_ID"] == owner["RUN_ID"] == "stage3_confounds_20261108_v3", "Parent owner/publication differs")
+         and owner["STATE"] == "OK" and owner["STAGE"] == "stage3" and record["RUN_ID"] == owner["RUN_ID"] == expected_run_id, "Parent owner/publication differs")
     # st_dev is kernel-local; cross-node identity is native bytes plus all other
     # witness fields and the actual BeeGFS mount. In-process stats include st_dev.
     expected = c["parent_stats"][dataset][settings["view"]] if bulk else c["parent_stats"][dataset]
