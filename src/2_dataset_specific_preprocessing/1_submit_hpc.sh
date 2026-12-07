@@ -23,7 +23,8 @@ stage2_step_table() {
     "myocardial_counts|myocardial_prep|01:00:00|4|32G|python_force|1.5.1_reconstruct_myocardial_counts.py|${HPC_SCRATCH_DIR}/Myocardial_infarction/data/Myocardial_Infarc_2.h5ad|-" \
     "bassez_cellsubtype|bassez_fill_subtype|01:00:00|4|64G|r|1.6.1_fill_bassez_cellsubtype.R|${HPC_SCRATCH_DIR}/Bassez/data/BassezA_2021_33958794whole.rds|-" \
     "bassez_h5ad_metadata|bassez_metadata|04:00:00|1|16G|python_bassez_metadata|bassez_h5ad_metadata.py|@BASSEZ_METADATA_OUTPUTS|-" \
-    "alzheimer_donor_assay|alzheimer_donor_assay|02:00:00|2|64G|python_alzheimer|1.7.1_create_alzheimer_donor_assay.py|${HPC_SCRATCH_DIR}/Alzheimer/data/SEAAD_Alzheimer_donor_assay.h5ad|-"
+    "alzheimer_donor_assay|alzheimer_donor_assay|02:00:00|2|64G|python_alzheimer|1.7.1_create_alzheimer_donor_assay.py|${HPC_SCRATCH_DIR}/Alzheimer/data/SEAAD_Alzheimer_donor_assay.h5ad|-" \
+    "kidney_kpmp_gtf_filter|kidney_kpmp_gtf|01:00:00|4|64G|python|1.8.1_filter_kidney_kpmp_gtf.py|${HPC_SCRATCH_DIR}/Kidney_KPMP_full/derived/gtf_harmonized_20261207_v1/Kidney_KPMP_full.h5ad|-"
 }
 
 stage2_step_config() {
@@ -108,6 +109,7 @@ Usage: 1_submit_hpc.sh [--datasets LIST] [--steps LIST] [--force]
 Steps: gongsharma_cap, combinedpbmc, joanito, kfoury_lowres_ct,
        myocardial_counts, bassez_cellsubtype,
        alzheimer_donor_assay (Alzheimer-only explicit selector)
+       kidney_kpmp_gtf_filter (Kidney_KPMP_full-only explicit selector)
        bassez_h5ad_metadata (Bassez-only explicit selector; no --force)
 EOF
 }
@@ -161,6 +163,7 @@ if [[ ${SYNC_ONLY_SET} -eq 1 && -z "${SYNC_ONLY_RUN}" ]]; then
 fi
 
 ALZHEIMER_STEP="alzheimer_donor_assay"
+KIDNEY_GTF_STEP="kidney_kpmp_gtf_filter"
 BASSEZ_METADATA_STEP="bassez_h5ad_metadata"
 bassez_metadata_requested=0
 case ",${STEPS_ARG}," in *,${BASSEZ_METADATA_STEP},*) bassez_metadata_requested=1 ;; esac
@@ -186,6 +189,23 @@ if [[ ${alzheimer_dataset_requested} -eq 1 || ${alzheimer_step_requested} -eq 1 
         "${DATASETS_ARG}" != "Alzheimer" ||
         "${STEPS_ARG}" != "${ALZHEIMER_STEP}" ]]; then
     echo "ERROR: ${ALZHEIMER_STEP} requires exactly --datasets Alzheimer --steps ${ALZHEIMER_STEP}." >&2
+    exit 1
+  fi
+fi
+kidney_dataset_requested=0
+kidney_step_requested=0
+case ",${DATASETS_ARG}," in
+  *,Kidney_KPMP_full,*) kidney_dataset_requested=1 ;;
+esac
+case ",${STEPS_ARG}," in
+  *,${KIDNEY_GTF_STEP},*) kidney_step_requested=1 ;;
+esac
+if [[ ${kidney_dataset_requested} -eq 1 || ${kidney_step_requested} -eq 1 ]]; then
+  if [[ ${DATASETS_SET} -ne 1 || ${STEPS_SET} -ne 1 ||
+        "${DATASETS_OPTION_KIND}" != "datasets" ||
+        "${DATASETS_ARG}" != "Kidney_KPMP_full" ||
+        "${STEPS_ARG}" != "${KIDNEY_GTF_STEP}" ]]; then
+    echo "ERROR: ${KIDNEY_GTF_STEP} requires exactly --datasets Kidney_KPMP_full --steps ${KIDNEY_GTF_STEP}." >&2
     exit 1
   fi
 fi
@@ -315,6 +335,21 @@ stage2_alzheimer_destination_safe() {
   [[ "${path}" != "${raw}" ]] || return 1
   [[ ! -L "${path}" ]] || return 1
   [[ -d "${parent}" && ! -L "${parent}" ]] || return 1
+  if [[ -e "${path}" ]] && [[ "${path}" -ef "${raw}" ]]; then
+    return 1
+  fi
+}
+
+stage2_kidney_gtf_input_path() {
+  printf '%s/Kidney_KPMP_full/data/Kidney_KPMP_full.h5ad' "${HPC_SCRATCH_DIR}"
+}
+
+stage2_kidney_gtf_destination_safe() {
+  local path="$1"
+  local raw
+  raw="$(stage2_kidney_gtf_input_path)"
+  [[ "${path}" != "${raw}" ]] || return 1
+  [[ ! -L "${path}" ]] || return 1
   if [[ -e "${path}" ]] && [[ "${path}" -ef "${raw}" ]]; then
     return 1
   fi
@@ -516,7 +551,7 @@ fi
 
 ALL_STEPS=()
 while IFS='|' read -r table_step table_rest; do
-  if [[ -n "${table_step}" && "${table_step}" != "${ALZHEIMER_STEP}" && "${table_step}" != "${BASSEZ_METADATA_STEP}" ]]; then
+  if [[ -n "${table_step}" && "${table_step}" != "${ALZHEIMER_STEP}" && "${table_step}" != "${KIDNEY_GTF_STEP}" && "${table_step}" != "${BASSEZ_METADATA_STEP}" ]]; then
     ALL_STEPS+=("${table_step}")
   fi
 done < <(stage2_step_table)
@@ -524,6 +559,9 @@ SELECTED_STEPS=()
 if [[ ${alzheimer_dataset_requested} -eq 1 ]]; then
   # The argument guard above makes this the only legal Alzheimer request.
   SELECTED_STEPS=("${ALZHEIMER_STEP}")
+elif [[ ${kidney_dataset_requested} -eq 1 ]]; then
+  # The argument guard above makes this the only legal Kidney KPMP GTF request.
+  SELECTED_STEPS=("${KIDNEY_GTF_STEP}")
 elif [[ ${bassez_metadata_requested} -eq 1 ]]; then
   SELECTED_STEPS=("${BASSEZ_METADATA_STEP}")
 elif [[ -n "${STEPS_ARG}" ]]; then
@@ -541,6 +579,11 @@ for step in "${SELECTED_STEPS[@]}"; do
       echo "ERROR: ${ALZHEIMER_STEP} is restricted to the explicit Alzheimer selector." >&2
       exit 1
     }
+  elif [[ "${step}" == "${KIDNEY_GTF_STEP}" ]]; then
+    [[ ${kidney_dataset_requested} -eq 1 && ${#SELECTED_STEPS[@]} -eq 1 ]] || {
+      echo "ERROR: ${KIDNEY_GTF_STEP} is restricted to the explicit Kidney_KPMP_full selector." >&2
+      exit 1
+    }
   else
     case " ${ALL_STEPS[*]} " in
       *" ${step} "*) ;;
@@ -551,7 +594,7 @@ done
 
 # Dataset selection narrows fixed hooks without changing their scientific code.
 # Generated datasets pull in their real prerequisites automatically.
-if [[ ${alzheimer_dataset_requested} -eq 0 && -n "${DATASETS_ARG}" ]]; then
+if [[ ${alzheimer_dataset_requested} -eq 0 && ${kidney_dataset_requested} -eq 0 && -n "${DATASETS_ARG}" ]]; then
   FILTERED_STEPS=()
   for step in "${SELECTED_STEPS[@]}"; do
     keep=0
@@ -571,7 +614,7 @@ if [[ ${alzheimer_dataset_requested} -eq 0 && -n "${DATASETS_ARG}" ]]; then
     exit 1
   fi
 fi
-if [[ ${alzheimer_dataset_requested} -eq 0 &&
+if [[ ${alzheimer_dataset_requested} -eq 0 && ${kidney_dataset_requested} -eq 0 &&
       " ${SELECTED_STEPS[*]} " == *" combinedpbmc "* ]]; then
   case " ${SELECTED_STEPS[*]} " in
     *" gongsharma_cap "*) ;;
@@ -581,6 +624,8 @@ fi
 ORDERED_STEPS=()
 if [[ ${alzheimer_dataset_requested} -eq 1 ]]; then
   ORDERED_STEPS=("${ALZHEIMER_STEP}")
+elif [[ ${kidney_dataset_requested} -eq 1 ]]; then
+  ORDERED_STEPS=("${KIDNEY_GTF_STEP}")
 elif [[ ${bassez_metadata_requested} -eq 1 ]]; then
   ORDERED_STEPS=("${BASSEZ_METADATA_STEP}")
 else
@@ -664,6 +709,10 @@ for step in "${SELECTED_STEPS[@]}"; do
     if [[ "${step}" == "${ALZHEIMER_STEP}" ]] &&
        ! stage2_alzheimer_destination_safe "${path}"; then
       stage2_abort "Alzheimer donor-assay output aliases or redirects to the raw input: ${path}"
+    fi
+    if [[ "${step}" == "${KIDNEY_GTF_STEP}" ]] &&
+       ! stage2_kidney_gtf_destination_safe "${path}"; then
+      stage2_abort "Kidney KPMP GTF filter output aliases or redirects to the raw input: ${path}"
     fi
     if [[ ${FORCE_ARG} -eq 1 ]] || ! ecoda_validate_checksum "${path}" ||
        ! stage2_semantic_output_valid "${step}" "${path}"; then
