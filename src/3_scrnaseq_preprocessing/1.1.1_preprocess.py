@@ -370,7 +370,7 @@ def compute_pca_and_store(adata, genes, key_suffix, n_pcs=50):
     return sub
 
 
-def compute_harmony_and_store(adata, sub, batch_key, key_suffix):
+def compute_harmony_and_store(adata, sub, batch_key, key_suffix, harmony_kwargs=None):
     """
     Harmony-integrate the PCA embedding of `sub` (in place) and store the
     corrected embedding as adata.obsm[f"X_pca_harmony_{key_suffix}"].
@@ -380,7 +380,10 @@ def compute_harmony_and_store(adata, sub, batch_key, key_suffix):
     import harmonypy
 
     x = sub.obsm["X_pca"].astype(np.float64)
-    harmony_out = harmonypy.run_harmony(x, sub.obs, batch_key)
+    kwargs = dict(harmony_kwargs) if harmony_kwargs else {}
+    if kwargs:
+        print(f"Harmony parameter override ({key_suffix}): {kwargs}")
+    harmony_out = harmonypy.run_harmony(x, sub.obs, batch_key, **kwargs)
     z_corr = np.asarray(harmony_out.Z_corr)
     # harmonypy <2 returns Z_corr as (d, N) [PCs x cells]; harmonypy >=2 returns
     # (N, d) [cells x PCs]. scanpy's wrapper assumes the former and applies .T,
@@ -549,6 +552,18 @@ BATCH_VIEW_N_HVG = 2000          # single HVG size used for batch-effect views
 BENCHMARK_VIEW_N_HVG_SIZES = (3000, 2000, 1000)
 RESOLUTIONS = (0.1, 0.4, 2, 5, 20, 50)
 
+HARMONY_PARAM_OVERRIDES = {
+    ("Kidney_KPMP_full", "batch_effect_corrected"): {
+        "theta": 4.0,
+        "sigma": 0.1,
+        "lamb": 0.5,
+        "nclust": 100,
+        "epsilon_harmony": 1e-4,
+        "max_iter_harmony": 15,
+        "random_state": 0,
+    },
+}
+
 
 def process_view(
     adata,
@@ -561,6 +576,7 @@ def process_view(
     *,
     hvg_batch_key=None,
     harmony_batch_keys=None,
+    harmony_kwargs=None,
     # Retained as compatibility slots; corrected preprocessing no longer
     # validates or reduces metadata at the Sample level.
     corrected_batch_keys=None,
@@ -612,7 +628,11 @@ def process_view(
             run_clustering(adata, f"X_pca_{key_suffix}", key_suffix, resolutions)
             if compute_harmony:
                 compute_harmony_and_store(
-                    adata, sub, harmony_batch_keys, key_suffix
+                    adata,
+                    sub,
+                    harmony_batch_keys,
+                    key_suffix,
+                    harmony_kwargs=harmony_kwargs,
                 )
                 run_clustering(
                     adata,
@@ -821,6 +841,7 @@ def main(config_path, input_dir, output_dir, ds_name=None, force=False, view=Non
                 n_hvg_sizes = BENCHMARK_VIEW_N_HVG_SIZES
                 compute_harmony = True
 
+            harmony_kwargs = HARMONY_PARAM_OVERRIDES.get((current_ds, view_name))
             print(f"Processing {current_ds} / {view_name} (batch_key={batch_key})...")
             if is_corrected:
                 adata_view = process_view(
@@ -832,6 +853,7 @@ def main(config_path, input_dir, output_dir, ds_name=None, force=False, view=Non
                     compute_harmony=compute_harmony,
                     hvg_batch_key=hvg_batch_key,
                     harmony_batch_keys=harmony_batch_keys,
+                    harmony_kwargs=harmony_kwargs,
                 )
             else:
                 adata_view = process_view(
@@ -841,7 +863,10 @@ def main(config_path, input_dir, output_dir, ds_name=None, force=False, view=Non
                     n_hvg_sizes=n_hvg_sizes,
                     resolutions=RESOLUTIONS,
                     compute_harmony=compute_harmony,
+                    harmony_kwargs=harmony_kwargs,
                 )
+            if harmony_kwargs:
+                adata_view.uns["harmony_params"] = dict(harmony_kwargs)
             if is_corrected:
                 if RESERVED_OBS_NAME in adata_view.obs.columns:
                     raise ValueError(
