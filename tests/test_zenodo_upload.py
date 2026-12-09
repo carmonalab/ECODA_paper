@@ -33,7 +33,11 @@ def make_handler(state: MockZenodoState):
             return
 
         def _auth_ok(self) -> bool:
-            return self.headers.get("Authorization") == f"Bearer {state.expected_token}"
+            ua = self.headers.get("User-Agent", "")
+            return (
+                self.headers.get("Authorization") == f"Bearer {state.expected_token}"
+                and ua.startswith("ECODA-Zenodo-Uploader/")
+            )
 
         def _send_json(self, code: int, obj: dict) -> None:
             raw = json.dumps(obj).encode("utf-8")

@@ -23,6 +23,7 @@ import urllib.parse
 from typing import Any
 
 DEFAULT_API_BASE = "https://zenodo.org/api"
+USER_AGENT = "ECODA-Zenodo-Uploader/1.0 (+https://github.com/carmonalab/ECODA_paper)"
 STREAM_CHUNK_BYTES = 8 * 1024 * 1024
 MAX_RETRIES = 4
 
@@ -70,6 +71,7 @@ def _request_json(method: str, url: str, token: str, payload: dict[str, Any] | N
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
+        "User-Agent": USER_AGENT,
     }
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -117,6 +119,7 @@ def _put_file_streaming(bucket_url: str, filename: str, file_path: pathlib.Path,
             conn.putheader("Content-Type", "application/octet-stream")
             conn.putheader("Content-Length", str(expected_bytes))
             conn.putheader("Accept", "application/json")
+            conn.putheader("User-Agent", USER_AGENT)
             conn.endheaders()
 
             sent = 0
