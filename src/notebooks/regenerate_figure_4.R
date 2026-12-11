@@ -70,7 +70,7 @@ p2 <- df_benchmark_anosim %>%
   geom_point(aes(shape = dataset, color = dataset), size = pointsize) +
   scale_shape_manual(values = 1:length(unique(df_benchmark_sub$dataset))) +
   geom_line(aes(group = dataset, linetype = dataset, color = dataset), alpha = 1) +
-  labs(x = "Variance explained (%)", y = "Separation score\n(ANOSIM)") +
+  labs(x = "Variance explained (%)", y = "Separation score (ANOSIM)") +
   theme_classic2() +
   theme(axis.text.x = element_text(angle = 65, vjust = 1, hjust = 1),
         legend.position = "none")
@@ -135,39 +135,90 @@ figure_4_e <- adams$box
 figure_4_d <- kfoury$pca
 figure_4_f <- kfoury$box
 
-# Combine with smaller overall dimensions so labels appear larger naturally,
-# enlarged middle PCA panels (C & D) with preserved coord_equal 1:1 PC aspect
-# ratio, and narrower boxplot panels (E & F).
-figure_4_left <- wrap_plots(list(figure_4_ab[[1]] + labs(tag = "A"),
-  figure_4_ab[[2]] + labs(tag = "B")), ncol = 1, guides = "collect") &
-  theme(legend.position = "bottom",
-        legend.text = element_text(size = 8),
-        legend.key.size = unit(0.4, "cm"),
-        legend.margin = margin(0, 0, 0, 0),
-        plot.margin = margin(4, 6, 4, 6)) &
-  labs(colour = NULL, shape = NULL, linetype = NULL) &
-  guides(colour = guide_legend(ncol = 3), shape = guide_legend(ncol = 3),
-    linetype = guide_legend(ncol = 3))
+# Combine in a single 2-row patchwork design so top tags (A, C, E) and second-row
+# tags (B, D, F) share exact row baselines:
+# - Col 1: A over B, with their shared "Dataset" legend collected into Col 2 (L)
+# - Col 3: C over D wrapped with wrap_elements(full = ...) so their "Groups" legends
+#          stay right-aligned inside each panel and their tags align with A/E and B/F
+# - Col 4: E over F narrow boxplots
+panel_a <- figure_4_ab[[1]] +
+  labs(tag = "A", colour = "Dataset", shape = "Dataset", linetype = "Dataset") +
+  guides(
+    colour = guide_legend(ncol = 1),
+    shape = guide_legend(ncol = 1),
+    linetype = guide_legend(ncol = 1)
+  ) +
+  theme(
+    legend.position = "right",
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 9.5),
+    legend.key.size = unit(0.45, "cm"),
+    plot.margin = margin(4, 4, 4, 4)
+  )
 
-figure_4_middle <- wrap_plots(list(figure_4_c + labs(tag = "C"),
-  figure_4_d + labs(tag = "D")), ncol = 1, guides = "keep") &
-  theme(legend.position = "bottom",
-        legend.text = element_text(size = 8.5),
-        legend.title = element_text(size = 9),
-        legend.margin = margin(0, 0, 0, 0),
-        legend.box.margin = margin(-4, 0, 0, 0),
-        plot.margin = margin(4, 6, 4, 6)) &
-  guides(colour = guide_legend(nrow = 1), shape = guide_legend(nrow = 1))
+panel_b <- figure_4_ab[[2]] +
+  labs(tag = "B", colour = "Dataset", shape = "Dataset", linetype = "Dataset") +
+  guides(
+    colour = guide_legend(ncol = 1),
+    shape = guide_legend(ncol = 1),
+    linetype = guide_legend(ncol = 1)
+  ) +
+  theme(
+    legend.position = "right",
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 9.5),
+    legend.key.size = unit(0.45, "cm"),
+    plot.margin = margin(4, 4, 4, 4)
+  )
 
-figure_4_right <- wrap_plots(list(figure_4_e + labs(tag = "E"),
-  figure_4_f + labs(tag = "F")), ncol = 1) &
-  theme(legend.position = "none",
-        plot.margin = margin(4, 6, 4, 6))
+pca_theme <- theme(
+  legend.position = "right",
+  legend.title = element_text(size = 10),
+  legend.text = element_text(size = 9),
+  legend.key.size = unit(0.42, "cm"),
+  plot.margin = margin(2, 4, 2, 4)
+)
 
-figure_4 <- wrap_plots(list(figure_4_left, figure_4_middle, figure_4_right),
-  nrow = 1, widths = c(1.05, 1.45, 0.65)) &
-  theme(plot.tag = element_text(size = 13, face = "bold"))
+panel_c <- wrap_elements(
+  full = figure_4_c + pca_theme +
+    guides(colour = guide_legend(ncol = 1), shape = guide_legend(ncol = 1))
+) +
+  labs(tag = "C") +
+  theme(plot.margin = margin(4, 4, 4, 4))
+
+panel_d <- wrap_elements(
+  full = figure_4_d + pca_theme +
+    guides(colour = guide_legend(ncol = 1), shape = guide_legend(ncol = 1))
+) +
+  labs(tag = "D") +
+  theme(plot.margin = margin(4, 4, 4, 4))
+
+panel_e <- figure_4_e +
+  labs(tag = "E") +
+  theme(legend.position = "none", plot.margin = margin(4, 6, 4, 4))
+
+panel_f <- figure_4_f +
+  labs(tag = "F") +
+  theme(legend.position = "none", plot.margin = margin(4, 6, 4, 4))
+
+design <- "
+ALCE
+BLDF
+"
+
+figure_4 <- wrap_plots(
+  A = panel_a, B = panel_b, L = guide_area(),
+  C = panel_c, D = panel_d, E = panel_e, F = panel_f,
+  design = design,
+  widths = c(1.05, 0.37, 1.48, 0.55),
+  heights = c(1, 1),
+  guides = "collect"
+) &
+  theme(
+    plot.tag = element_text(size = 14, face = "bold"),
+    plot.tag.position = "topleft"
+  )
 
 out_pdf <- file.path(path_plots, "Figure_4.pdf")
-ggsave(out_pdf, plot = figure_4, width = 10.0, height = 5.6)
+ggsave(out_pdf, plot = figure_4, width = 11.4, height = 6.1)
 cat("Wrote:", out_pdf, "\n")
