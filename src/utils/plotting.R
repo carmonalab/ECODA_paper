@@ -335,9 +335,27 @@ prepare_benchmark_data <- function(
   return(clean_data)
 }
 
-# Figure 2A / Supp fig 15 / presentation heatmaps share the same five-metric
-# min-max policy and arithmetic mean. Evaluation entries receive equal weight;
-# ranks follow that mean. Raw values remain available for per-metric figures.
+# Compute the min-max-inverted geometric mean of per-(dataset, score) ranks
+# (higher Rank_Score = better average rank; 1.0 = best, 0.0 = worst, 0.5 on
+# all-way ties).
+.funky_geomean_rank_scores <- function(clean_data) {
+  group_cols <- intersect(c("dataset", "view", "evaluation_id", "score"), names(clean_data))
+  df_ranks <- clean_data %>%
+    dplyr::group_by(dplyr::across(dplyr::all_of(group_cols))) %>%
+    dplyr::mutate(rank = rank(-value, ties.method = "min")) %>%
+    dplyr::ungroup() %>%
+    dplyr::group_by(method) %>%
+    dplyr::summarise(geo_mean_rank = exp(mean(log(rank))), .groups = "drop")
+  limits <- range(df_ranks$geo_mean_rank)
+  df_ranks$Rank_Score <- if (diff(limits) == 0) 0.5 else (limits[2] - df_ranks$geo_mean_rank) / diff(limits)
+  df_ranks
+}
+
+# Figure 2A / Supp fig 16 / presentation heatmaps share the same five-metric
+# min-max policy and arithmetic mean (`Overall_Score` / "Metrics Mean").
+# Evaluation entries receive equal weight. When `include_rank = TRUE`,
+# `Rank_Score` ("Rank Mean") is the min-max-inverted geometric mean of
+# per-(dataset, score) ranks. Raw values remain available for per-metric figures.
 # `top_padding` adds heatmap-coordinate headroom for long rotated labels;
 # zero preserves the existing layout of other heatmap figures.
 build_funky_heatmap <- function(
@@ -371,10 +389,8 @@ build_funky_heatmap <- function(
   df_overall <- scaled_data %>%
     group_by(method) %>%
     dplyr::summarise(Overall_Score = mean(value), .groups = "drop")
-  df_ranks <- df_overall %>% mutate(rank = rank(-Overall_Score, ties.method = "min"))
-  limits <- range(df_ranks$rank)
-  df_ranks$Rank_Score <- if (diff(limits) == 0) 0.5 else (limits[2] - df_ranks$rank) / diff(limits)
-  df_ranks <- dplyr::select(df_ranks, method, Rank_Score)
+  df_ranks <- .funky_geomean_rank_scores(clean_data) %>%
+    dplyr::select(method, Rank_Score)
 
   df_datasets_wide <- scaled_data %>%
     group_by(method, dataset) %>%
