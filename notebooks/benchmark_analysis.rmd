@@ -187,6 +187,7 @@ factors_test <- c(2, 3, 5, 10, 15)
 release_statistics <- benchmark_release$statistics
 release_statistics$dataset[release_statistics$dataset == "Gongsharma_cmv_young_males"] <- "GongSharma"
 n_cells_by_ds <- as.list(setNames(release_statistics$n_cells, release_statistics$dataset))
+n_samples_by_ds <- as.list(setNames(release_statistics$n_samples, release_statistics$dataset))
 ds_stats_list <- split(release_statistics, release_statistics$dataset)
 ds_stats_df <- bind_rows(ds_stats_list)
 # All additional method variants must be explicit rows in the same ledger.
@@ -426,7 +427,7 @@ combined_plot <- wrap_plots(c(metric_plots, list(patchwork::guide_area())), ncol
 combined_plot
 
 # Save the combined plot
-ggsave(file.path(path_plots, "Supp_fig_17_benchmark_unscaled_metrics_perdataset.pdf"), 
+ggsave(file.path(path_plots, "Supp_fig_19_benchmark_unscaled_metrics_perdataset.pdf"), 
        plot = combined_plot,
        width = 14,
        height = 9)
@@ -740,7 +741,7 @@ supp_mds_order <- c(intersect(c("ECODA_authors_HR", "Pseudobulk_hvg2000"), names
 stopifnot(setequal(intersect(supp_mds_order, names(methods)), names(methods)))
 methods <- methods[intersect(supp_mds_order, names(methods))]
 
-idx <- 3
+idx <- 4
 
 for (ds in names(result_list[["bmark"]])) {
   plot_list <- list()
@@ -1402,7 +1403,7 @@ supp_fig_18_annotation <- wrap_plots(list(
     plot.margin = margin(t = 5.5, r = 5.5, b = 5.5, l = 14)
   )
 print(supp_fig_18_annotation)
-ggsave(file.path(path_plots, "Supp_fig_18_annotationmethods_barplot_mod_ari.pdf"),
+ggsave(file.path(path_plots, "Supp_fig_20_annotationmethods_mod_ari_sil_lisi.pdf"),
        plot = supp_fig_18_annotation,
        width = 8.8,
        height = 6.4)
@@ -1794,7 +1795,7 @@ for (ds in datas) {
 wrap_plots(plot_list, ncol = 1)
 
 
-ggsave(file.path(path_plots, paste0("Supp_fig_19_Bassez_Lee_Stephenson.pdf")),
+ggsave(file.path(path_plots, paste0("Supp_fig_21_annotation_auto_vs_leiden_mds.pdf")),
        width = 12,
        height = 10)
 ```
@@ -1974,7 +1975,7 @@ supp_fig_2_plot <- supp_fig_2_df %>%
              ))
 
 
-ggsave(file.path(path_plots, "Supp_fig_2_methodparameter_screening.pdf"),
+ggsave(file.path(path_plots, "Supp_fig_3_methodparameter_screening.pdf"),
        plot = supp_fig_2_plot,
        width = 14,
        height = 8)
@@ -2350,7 +2351,7 @@ combined_plot <- wrap_plots(list(
     legend.title = element_text(size = 10.5, face = "bold")
   )
 print(combined_plot)
-ggsave(file.path(path_plots, "Supp_fig_21_featureselectionHVC_barplot_mod_ari_sil_lisi.pdf"),
+ggsave(file.path(path_plots, "Supp_fig_25_HVC_mod_ari_sil_lisi.pdf"),
        plot = combined_plot, width = 8.8, height = 6.4)
 ```
 
@@ -2580,7 +2581,7 @@ p_hvcs_grid <- wrap_plots(c(plot_list, list(patchwork::guide_area()))) +
   )
 print(p_hvcs_grid)
 
-ggsave(file.path(path_plots, "Supp_fig_20_HVCs_per_dataset.pdf"),
+ggsave(file.path(path_plots, "Supp_fig_24_HVCs_per_dataset.pdf"),
        plot = p_hvcs_grid,
        width = 14.5,
        height = 18.5)
@@ -2674,6 +2675,8 @@ exec_times <- benchmark_complete_execution_memory(exec_times, bundle_exec_times)
 # display keys).
 n_cells_lookup <- unlist(n_cells_by_ds)
 exec_times$n_cells <- n_cells_lookup[exec_times$dataset]
+n_samples_lookup <- unlist(n_samples_by_ds)
+exec_times$n_samples <- n_samples_lookup[exec_times$dataset]
 
 # NAS feather covers all benchmark datasets; keep only this run's datasets
 # (n_cells_by_ds keys are display keys, matching exec_times$dataset).
@@ -2954,11 +2957,135 @@ ggsave(file.path(path_plots, "Supp_fig_14B_benchmark_mem_GB.pdf"),
        width = 6.0,
        height = 3.5, limitsize = FALSE)
 print(supp_fig_14b)
-supp_fig_14 <- wrap_plots(list(supp_fig_14a, supp_fig_14b), nrow = 1) +
-  plot_annotation(tag_levels = "A") &
+sample_x_breaks <- c(30, 50, 100, 200)
+sample_x_offset_log <- 0.14
+sample_x_right_pad_log <- 0.56
+
+sample_time_lines <- fit_log_log_lines(plot_data, "time_secs", x_col = "n_samples")
+sample_time_ends_raw <- sample_time_lines %>%
+  group_by(method) %>%
+  dplyr::summarise(
+    max_x = max(n_samples),
+    pred_y = fitted[which.max(n_samples)],
+    .groups = "drop"
+  ) %>%
+  mutate(log_max_x = log10(max_x), log_pred_y = log10(pred_y)) %>%
+  spread_log_label_y(min_gap = 0.22, x_offset = sample_x_offset_log) %>%
+  mutate(
+    endpoint_x = 10^log_max_x,
+    endpoint_y = 10^log_pred_y,
+    label_x = 10^log_label_x,
+    label_y = 10^log_label_y
+  )
+
+supp_fig_15_samples_time <- ggplot(
+  plot_data,
+  aes(x = n_samples, y = time_secs, color = method)
+) +
+  annotation_logticks(sides = "bl", color = "grey80") +
+  geom_point(shape = 4, size = 1, stroke = 1.25, alpha = 0.5) +
+  geom_line(
+    data = sample_time_lines,
+    aes(x = n_samples, y = fitted, color = method),
+    inherit.aes = FALSE,
+    linewidth = 0.7
+  ) +
+  geom_segment(
+    data = sample_time_ends_raw,
+    aes(x = endpoint_x, y = endpoint_y, xend = label_x, yend = label_y),
+    inherit.aes = FALSE,
+    color = "grey50",
+    linewidth = 0.2
+  ) +
+  geom_text(
+    data = sample_time_ends_raw,
+    aes(x = label_x, y = label_y, label = method, color = method),
+    hjust = 0,
+    size = 4,
+    show.legend = FALSE
+  ) +
+  labs(x = "Number of samples", y = "Time (s)", tag = "A") +
+  theme_minimal() +
+  scale_x_log10(
+    breaks = sample_x_breaks,
+    labels = as.character(sample_x_breaks),
+    limits = c(min(plot_data$n_samples), max(plot_data$n_samples) * 10^sample_x_right_pad_log)
+  ) +
+  scale_y_log10(
+    breaks = plot_y_breaks,
+    labels = trans_format("log10", math_format(10^.x))
+  ) +
+  theme(legend.position = "none")
+
+sample_ram_lines <- fit_log_log_lines(ram_data, "mem_GB", x_col = "n_samples")
+sample_ram_ends_raw <- sample_ram_lines %>%
+  group_by(method) %>%
+  dplyr::summarise(
+    max_x = max(n_samples),
+    pred_y = fitted[which.max(n_samples)],
+    .groups = "drop"
+  ) %>%
+  mutate(log_max_x = log10(max_x), log_pred_y = log10(pred_y)) %>%
+  spread_log_label_y_centered(min_gap = 0.15, x_offset = sample_x_offset_log) %>%
+  mutate(
+    endpoint_x = 10^log_max_x,
+    endpoint_y = 10^log_pred_y,
+    label_x = 10^log_label_x,
+    label_y = 10^log_label_y
+  )
+
+supp_fig_15_samples_ram <- ggplot(
+  ram_data,
+  aes(x = n_samples, y = mem_GB, color = method)
+) +
+  annotation_logticks(sides = "bl", color = "grey80") +
+  geom_point(shape = 4, size = 1, stroke = 1.25, alpha = 0.5) +
+  geom_line(
+    data = sample_ram_lines,
+    aes(x = n_samples, y = fitted, color = method),
+    inherit.aes = FALSE,
+    linewidth = 0.7
+  ) +
+  geom_segment(
+    data = sample_ram_ends_raw,
+    aes(x = endpoint_x, y = endpoint_y, xend = label_x, yend = label_y),
+    inherit.aes = FALSE,
+    color = "grey50",
+    linewidth = 0.2
+  ) +
+  geom_text(
+    data = sample_ram_ends_raw,
+    aes(x = label_x, y = label_y, label = method, color = method),
+    hjust = 0,
+    size = 4,
+    show.legend = FALSE
+  ) +
+  labs(x = "Number of samples", y = "Peak RAM usage (GB)") +
+  theme_minimal() +
+  scale_x_log10(
+    breaks = sample_x_breaks,
+    labels = as.character(sample_x_breaks),
+    limits = c(min(ram_data$n_samples), max(ram_data$n_samples) * 10^sample_x_right_pad_log)
+  ) +
+  scale_y_log10(
+    breaks = ram_y_breaks,
+    labels = trans_format("log10", math_format(10^.x))
+  ) +
+  theme(legend.position = "none")
+
+supp_fig_15 <- wrap_plots(
+  list(
+    supp_fig_15_samples_time,
+    supp_fig_15_samples_ram,
+    supp_fig_14a + labs(tag = "B"),
+    supp_fig_14b
+  ),
+  ncol = 2,
+  nrow = 2
+) &
   theme(plot.tag = element_text(face = "bold"))
-ggsave(file.path(path_plots, "Supp_fig_14.pdf"), plot = supp_fig_14,
-       width = 12, height = 3.5, limitsize = FALSE)
+ggsave(file.path(path_plots, "Supp_fig_15_runtime_and_memory.pdf"), plot = supp_fig_15,
+       width = 12, height = 7.0, limitsize = FALSE)
 ```
 
 # ---------------------------------------------------------------
@@ -3043,16 +3170,21 @@ plot_list <- list()
 
 for (m in names(methods)) {
   dist_mat <- result_list[["bmark"]][[ds]][[m]][["dist_mat"]]
-  labels <- result_list[["bmark"]][[ds]][[m]][["labels"]]
-  labels <- benchmark_pca_display_labels(labels, "Bassez")
-  
+  raw_labels <- result_list[["bmark"]][[ds]][[m]][["labels"]]
+  mapped <- ifelse(
+    as.character(raw_labels) == "E", "Response",
+    ifelse(as.character(raw_labels) == "NE", "No response", NA_character_)
+  )
+  if (anyNA(mapped)) stop("Unexpected Bassez therapy outcome label")
+  labels <- setNames(factor(mapped, levels = c("Response", "No response")), names(raw_labels))
+
   plot_list[[m]] <- plot_mds(
     dist_mat,
     labels,
-    cluster_score = FALSE,mod_score = FALSE, anosim_score = FALSE,
+    cluster_score = FALSE, mod_score = FALSE, anosim_score = FALSE,
     coord_equal = TRUE, pointsize = 2,
     title = if (m == "Freq_highres") "Cell-type\nfrequency (%)" else methods[[m]]
-  ) + labs(color = "Clonal expansion", shape = "Clonal expansion")
+  ) + labs(color = "Therapy outcome", shape = "Therapy outcome")
 }
 
 figure_2_b <- wrap_plots(plot_list) +
@@ -3144,6 +3276,9 @@ filter_methods <- methods_in_scope(c(
   "PILOT-GM-VAE_hvg2000"
 ))
 
+dataset_author_map <- setNames(names(dataset_display_map), names(dataset_display_map))
+dataset_author_map[["Gongsharma_cmv_young_males"]] <- "GongSharma"
+
 build_funky_heatmap(
   df_results = df_benchmark,
   exec_times = exec_times_method_cost,
@@ -3169,10 +3304,10 @@ build_funky_heatmap(
     "QOT_hvg2000" = "QOT",
     "PILOT-GM-VAE_hvg2000" = "PILOT-GM-VAE"
   ),
-  dataset_recode = dataset_display_map,
+  dataset_recode = dataset_author_map,
   score_set = benchmark_metrics,
   expected_grid = benchmark_expected_grid,
-  output_file = "Supp_fig_15_benchmark_extended.pdf",
+  output_file = "Supp_fig_16_benchmark_extended.pdf",
   output_dir = path_plots,
   plot_width = 14,
   plot_height = 8.5,
@@ -3672,13 +3807,13 @@ ggsave(
   height = 3.5
 )
 ggsave(
-  file.path(path_plots, "Supp_fig_1.pdf"),
+  file.path(path_plots, "Supp_fig_1_metrics_consistency.pdf"),
   supp_fig_1,
   width = 14,
   height = 17.5
 )
 ggsave(
-  file.path(path_plots, "Supp_fig_X2.pdf"),
+  file.path(path_plots, "Supp_fig_2_modularity_knn_sensitivity.pdf"),
   supp_fig_X2,
   width = 14,
   height = 17.5
@@ -4246,7 +4381,7 @@ wrap_plots(list(p1, p2)) +
   plot_layout(nrow = 1, widths = c(1, 3.6)) +
   plot_annotation(tag_levels = "A") &
   theme(plot.tag = element_text(face = "bold"))
-ggsave(file.path(path_plots, "Supp_fig_16AB_trans_zero_anosim.pdf"),
+ggsave(file.path(path_plots, "Supp_fig_17_trans_zero_anosim.pdf"),
        width = 11.5,
        height = 4.5)
 ```
@@ -4406,7 +4541,7 @@ if (isTRUE(cell_subsetting_requested) && !is.null(cell_subsetting_results)) {
       legend.title = element_text(size = 12, face = "bold")
     )
   print(p_cell_subsetting_grid)
-  ggsave(file.path(path_plots, "Supp_fig_X_ECODA_authors_HR_cell_subsetting.pdf"),
+  ggsave(file.path(path_plots, "Supp_fig_23_cell_downsampling.pdf"),
     plot = p_cell_subsetting_grid, width = 14, height = 9)
 }
 ```

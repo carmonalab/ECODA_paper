@@ -284,7 +284,7 @@ combined_16ab <- wrap_plots(list(p1, p2)) +
   plot_layout(nrow = 1, widths = c(1, 3.6)) +
   plot_annotation(tag_levels = "A") &
   theme(plot.tag = element_text(face = "bold"))
-ggsave(file.path(path_plots, "Supp_fig_16AB_trans_zero_anosim.pdf"),
+ggsave(file.path(path_plots, "Supp_fig_17_trans_zero_anosim.pdf"),
        plot = combined_16ab, width = 11.5, height = 4.5)
 
-cat("DONE: Extended Supp_fig_16B_* and Supp_fig_16AB_trans_zero_anosim.pdf regenerated.\n")
+cat("DONE: Extended Supp_fig_16B_* and Supp_fig_17_trans_zero_anosim.pdf regenerated.\n")

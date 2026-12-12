@@ -112,6 +112,6 @@ p_cd14_1 <- comp_cd14$plot +
     legend.position = "bottom"
   )
 
-ggsave(file.path(path_plots, "Supp_fig_TMP_Stephenson_IFN.pdf"), plot = p_cd14_1, width = 5.8, height = 5.2)
-ggsave(file.path(path_plots, "Supp_fig_TMP_Stephenson_IFN.png"), plot = p_cd14_1, width = 5.8, height = 5.2, dpi = 300)
-cat("Wrote plots/Supp_fig_TMP_Stephenson_IFN.{pdf,png}\n")
+ggsave(file.path(path_plots, "Supp_fig_18_Stephenson_CD14_pseudobulk.pdf"), plot = p_cd14_1, width = 5.8, height = 5.2)
+ggsave(file.path(path_plots, "Supp_fig_18_Stephenson_CD14_pseudobulk.png"), plot = p_cd14_1, width = 5.8, height = 5.2, dpi = 300)
+cat("Wrote plots/Supp_fig_18_Stephenson_CD14_pseudobulk.{pdf,png}\n")

@@ -1,20 +1,20 @@
 #!/usr/bin/env Rscript
 # Build all 6-cohort publication batch figures (excluding Alzheimer) and derived
 # batch tables under data/derived/batch_6cohort_release_20261126/:
-#   - Figure 5A: plots/Figure_5_A_batch_6cohorts_funkyheatmap.pdf (combined 16-row
+#   - Figure 5A: plots/Figure_5_A_batch_6cohorts_funkyheatmap.pdf (combined 15-row
 #     uncorrected + corrected + Shuffled_baseline funkyheatmap with joint min-max
-#     scaling per (dataset, metric), bold corrected / muted-gray uncorrected row
-#     labels, "Corrected" X column, "Correction" text column, and sLISI label)
+#     scaling per (dataset, metric), uniform plain row labels, "Correction" text
+#     column, and sLISI label)
 #   - Figure 5B: plots/Figure_5_B_batch_correction_arrows_ANOSIM_6cohorts.pdf
-#     (2x3 ANOSIM arrows for the 6 cohorts) + 5-metric companions
+#     (2x3 ANOSIM arrows for the 6 cohorts, 7 methods) + 5-metric companions
 #   - Composite Figure 5: plots/Figure_5.pdf (+ plots/Figure_5.png)
-#   - SF26: plots/Supp_fig_TMP_ECODA_becm_comp_ANOSIM.{pdf,png}
+#   - SF38: plots/Supp_fig_38_ECODA_batch_mitigation_ANOSIM.pdf
 #     (2x3 |ΔCLR| >= 0..4 trajectories + Harmony for 6 cohorts; limma and droplow50pct hidden)
-#   - BatchMDS (SF27-SF32):
+#   - BatchMDS (SF26-SF31):
 #     1) Internal (with 5-metric score subtitles):
 #        plots/batch_mds_internal_with_scores_20261126/BatchMDS_<Dataset>_with_scores.pdf
 #     2) Publication (no score subtitles, larger legends, short <Cohort> header):
-#        plots/Supp_fig_TMP_BatchMDS_<Dataset>.pdf (6 retained cohorts only)
+#        plots/Supp_fig_<26..31>_BatchMDS_<Dataset>.pdf (6 retained cohorts only)
 
 if (basename(getwd()) == "notebooks") setwd("..")
 root <- normalizePath(".", mustWork = TRUE)
@@ -42,20 +42,29 @@ set.seed(42)
 options(mc.cores = 1L)
 
 retained_cohorts <- c(
-  "Breast_cancer",
-  "Covid19_PBMC",
   "Joanito",
+  "Breast_cancer",
   "Kidney_KPMP_full",
   "Lupus_PBMC",
+  "Covid19_PBMC",
   "Stephenson"
 )
 
-cohort_display_map <- c(
-  Breast_cancer = "Breast cancer",
-  Covid19_PBMC = "COVID-19 PBMC",
+cohort_fig5_map <- c(
+  Joanito = "Joanito (colon cancer)",
+  Breast_cancer = "Kumar (breast cancer)",
+  Kidney_KPMP_full = "Lake (kidney disease)",
+  Lupus_PBMC = "Perez (lupus)",
+  Covid19_PBMC = "Ren (COVID-19 severity)",
+  Stephenson = "Stephenson (COVID-19)"
+)
+
+cohort_author_map <- c(
   Joanito = "Joanito",
-  Kidney_KPMP_full = "Kidney (KPMP)",
-  Lupus_PBMC = "Lupus PBMC",
+  Breast_cancer = "Kumar",
+  Kidney_KPMP_full = "Lake",
+  Lupus_PBMC = "Perez",
+  Covid19_PBMC = "Ren",
   Stephenson = "Stephenson"
 )
 
@@ -206,14 +215,171 @@ load_strict_lupus_view <- function(view_name, lupus_dir) {
   )
 }
 
-message("=== Step 1: Load 6-cohort inputs & compute CLR >= 2 drop 5-metric scores ===")
+load_gtf_kidney_view <- function(view_name, kidney_dir) {
+  subdir <- if (view_name == "batch_effect_uncorrected") "uncorrected_final" else "corrected_final"
+  base <- file.path(kidney_dir, subdir)
+  meta_path <- check_local_sidecar(file.path(base, "metadata", "Kidney_KPMP_full_sample_metadata.feather"))
+  meta <- as.data.frame(arrow::read_feather(meta_path), stringsAsFactors = FALSE)
+  ids <- as.character(meta$Sample)
+  stopifnot(
+    length(ids) == 80L,
+    !anyDuplicated(ids),
+    all(c("Sample", "condition.l1", "suspension_type") %in% names(meta))
+  )
+  rownames(meta) <- ids
+  true_bio <- setNames(as.character(meta$condition.l1), ids)
+
+  methods_vec <- batch_release_method_keys(view_name)
+  method_objs <- list()
+  for (mk in methods_vec) {
+    if (mk %in% c("MrVI_hvg2000", "PILOT_hvg2000", "QOT_hvg2000")) {
+      short_py <- tolower(sub("_hvg2000$", "", mk))
+      fpath <- file.path(base, "embeddings", paste0("Kidney_KPMP_full_", view_name, "_final_hvg2000_highres_", short_py, "_dists.feather"))
+      d <- read_dist_feather_strict(fpath, ids)
+      bundle <- list(dist_mat = d, labels = true_bio, feat_mat = NULL, scores = NULL)
+    } else {
+      rpath <- file.path(base, "results", paste0("Kidney_KPMP_full_", view_name, "_final_", mk, ".rds"))
+      bundle <- read_rds_bundle_strict(rpath, mk, ids)
+    }
+    method_objs[[mk]] <- list(
+      dist_mat = bundle$dist_mat,
+      feat_mat = if (!is.null(bundle$feat_mat)) as.matrix(bundle$feat_mat)[ids, , drop = FALSE] else NULL,
+      labels = if (mk == "ECODA_authors_HR_NULL" && !is.null(bundle$labels)) bundle$labels else true_bio,
+      scores = bundle$scores,
+      path = if (mk %in% c("MrVI_hvg2000", "PILOT_hvg2000", "QOT_hvg2000")) fpath else rpath
+    )
+  }
+
+  list(
+    dataset = "Kidney_KPMP_full",
+    view = view_name,
+    metadata = meta,
+    sample_ids = ids,
+    label_col = "condition.l1",
+    batch_col = "suspension_type",
+    evaluations = list(primary = true_bio),
+    primary_evaluation = "primary",
+    methods = method_objs
+  )
+}
+
+becm_screen_inmem <- function(clr, batch) {
+  group <- factor(batch)
+  stopifnot(is.matrix(clr), is.numeric(clr), all(is.finite(clr)), nlevels(group) >= 2L)
+  rows <- lapply(seq_len(ncol(clr)), function(j) {
+    y <- clr[, j]
+    val <- if (length(unique(y)) == 1L) {
+      list(statistic = 0, p.value = 1)
+    } else if (nlevels(group) == 2L) {
+      stats::wilcox.test(y ~ group, exact = FALSE, correct = TRUE)
+    } else {
+      stats::kruskal.test(y ~ group)
+    }
+    meds <- tapply(y, group, stats::median)
+    data.frame(
+      cell_type = colnames(clr)[j],
+      p = val$p.value,
+      statistic = unname(val$statistic),
+      median_clr_range = max(meds) - min(meds),
+      stringsAsFactors = FALSE
+    )
+  })
+  res <- do.call(rbind, rows)
+  res$p_bh <- stats::p.adjust(res$p, "BH")
+  res
+}
+
+becm_drop_inmem <- function(clr, screen, cutoff) {
+  stopifnot(identical(colnames(clr), screen$cell_type))
+  sig <- screen$p_bh < 0.05
+  keep <- !(sig & screen$median_clr_range >= cutoff)
+  stopifnot(sum(keep) >= 2L)
+  feats <- clr[, keep, drop = FALSE]
+  feats <- feats - rowMeans(feats)
+  list(
+    feat_mat = feats,
+    dist_mat = stats::dist(feats),
+    n_initial = ncol(clr),
+    n_significant = sum(sig),
+    n_dropped = sum(!keep),
+    n_remaining = sum(keep),
+    status = "PASS"
+  )
+}
+
+recompute_kidney_becm <- function(kidney_unc, kidney_cor, template_cols) {
+  ids <- kidney_unc$sample_ids
+  bio <- as.character(kidney_unc$metadata[ids, "condition.l1"])
+  bat <- as.character(kidney_unc$metadata[ids, "suspension_type"])
+  anosim_fast <- function(d, g) unname(vegan::anosim(d, factor(g), permutations = 0, parallel = 1)$statistic)
+
+  mk_row <- function(method_id, d, n_init, n_sig, n_drop, n_rem, threshold_val = NA_real_) {
+    row <- as.list(rep(NA, length(template_cols)))
+    names(row) <- template_cols
+    row$dataset <- "Kidney_KPMP_full"
+    row$method_id <- method_id
+    row$biological_anosim <- anosim_fast(d, bio)
+    row$batch_anosim <- anosim_fast(d, bat)
+    row$n_initial <- n_init
+    row$n_significant <- n_sig
+    row$n_dropped <- n_drop
+    row$n_remaining <- n_rem
+    if ("threshold" %in% template_cols) row$threshold <- threshold_val
+    if ("status" %in% template_cols) row$status <- "PASS"
+    as.data.frame(row, stringsAsFactors = FALSE)
+  }
+
+  auth_clr <- kidney_unc$methods[["ECODA_authors_HR"]]$feat_mat
+  harm_clr <- kidney_cor$methods[["ecoda_unsupervised_harmony"]]$feat_mat
+  auth_scr <- becm_screen_inmem(auth_clr, bat)
+  harm_scr <- becm_screen_inmem(harm_clr, bat)
+
+  rows <- list(
+    mk_row("ECODA_authors_uncorrected", kidney_unc$methods[["ECODA_authors_HR"]]$dist_mat, ncol(auth_clr), sum(auth_scr$p_bh < 0.05), 0L, ncol(auth_clr)),
+    mk_row("ECODA_Leiden_CLR_uncorrected", kidney_unc$methods[["ECODA_seuratres_2"]]$dist_mat, ncol(kidney_unc$methods[["ECODA_seuratres_2"]]$feat_mat), NA_integer_, 0L, ncol(kidney_unc$methods[["ECODA_seuratres_2"]]$feat_mat)),
+    mk_row("ECODA_authors_limma", kidney_cor$methods[["ECODA_authors_HR"]]$dist_mat, ncol(auth_clr), sum(auth_scr$p_bh < 0.05), 0L, ncol(auth_clr)),
+    mk_row("ECODA_Harmony_Leiden_CLR", kidney_cor$methods[["ecoda_unsupervised_harmony"]]$dist_mat, ncol(harm_clr), sum(harm_scr$p_bh < 0.05), 0L, ncol(harm_clr)),
+    mk_row("ECODA_Harmony_Leiden_CLR_limma", kidney_cor$methods[["ecoda_unsupervised_harmony_limma"]]$dist_mat, ncol(harm_clr), sum(harm_scr$p_bh < 0.05), 0L, ncol(harm_clr))
+  )
+
+  cutoffs <- c(0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4)
+  variants <- list()
+  for (cut in cutoffs) {
+    cut_str <- sub("\\.0$", "", as.character(cut))
+    a_res <- becm_drop_inmem(auth_clr, auth_scr, cut)
+    a_id <- paste0("ECODA_authors_sigdiff_ctdrop_", cut_str)
+    rows[[length(rows) + 1L]] <- mk_row(a_id, a_res$dist_mat, a_res$n_initial, a_res$n_significant, a_res$n_dropped, a_res$n_remaining, threshold_val = cut)
+    variants[[a_id]] <- a_res
+
+    if (sum(!(harm_scr$p_bh < 0.05 & harm_scr$median_clr_range >= cut)) >= 2L) {
+      h_res <- becm_drop_inmem(harm_clr, harm_scr, cut)
+      h_id <- paste0("ECODA_Harmony_Leiden_CLR_sigdiff_ctdrop_", cut_str)
+      rows[[length(rows) + 1L]] <- mk_row(h_id, h_res$dist_mat, h_res$n_initial, h_res$n_significant, h_res$n_dropped, h_res$n_remaining, threshold_val = cut)
+      variants[[h_id]] <- h_res
+    }
+  }
+  list(scores = do.call(rbind, rows), variants = variants)
+}
+
+message("=== Step 1: Load 6-cohort inputs, post-GTF Kidney KPMP Stage 5 & compute CLR >= 2 drop 5-metric scores ===")
+kidney_gtf_dir <- normalizePath("data/derived/kidney_kpmp_gtf_20261207/stage5", mustWork = TRUE)
+kidney_harmony_dir <- normalizePath("data/derived/kidney_kpmp_harmony_20261208/stage5", mustWork = TRUE)
+kidney_gtf_unc <- load_gtf_kidney_view("batch_effect_uncorrected", kidney_gtf_dir)
+kidney_gtf_cor <- load_gtf_kidney_view("batch_effect_corrected", kidney_harmony_dir)
+
 becm_cache_path <- check_local_sidecar("data/derived/ECODA_becm_comp_20261121_v2/comparison_cache.rds")
 becm_cache <- readRDS(becm_cache_path)
+kidney_becm <- recompute_kidney_becm(kidney_gtf_unc, kidney_gtf_cor, names(becm_cache$scores))
+becm_cache$scores <- rbind(
+  becm_cache$scores[becm_cache$scores$dataset != "Kidney_KPMP_full", , drop = FALSE],
+  kidney_becm$scores[, names(becm_cache$scores), drop = FALSE]
+)
+becm_cache$datasets[["Kidney_KPMP_full"]]$variants[["ECODA_authors_sigdiff_ctdrop_2"]] <-
+  kidney_becm$variants[["ECODA_authors_sigdiff_ctdrop_2"]]
 
 metrics <- evaluation_metrics()
 clr2_variants <- c(
-  "ECODA_authors_sigdiff_ctdrop_2",
-  "ECODA_Harmony_Leiden_CLR_sigdiff_ctdrop_2"
+  "ECODA_authors_sigdiff_ctdrop_2"
 )
 
 clr2_bio_rows <- list()
@@ -317,9 +483,91 @@ scores_6_cor_nonlimma <- scores_7_cor[
   drop = FALSE
 ]
 
-# Define unified 16-row method table (7 uncorrected + 8 corrected + 1 Shuffled_baseline)
+# Replace Kidney_KPMP_full rows in scores_6_unc, scores_6_cor_nonlimma, and arrow_7
+# with freshly scored post-GTF-harmonization Stage 5 results (20261207).
+score_kidney_view_rows <- function(kview, method_keys, score_src) {
+  ids <- kview$sample_ids
+  bio <- as.character(kview$metadata[ids, "condition.l1"])
+  out <- list()
+  for (mk in method_keys) {
+    mobj <- kview$methods[[mk]]
+    sc <- if (mk == "ECODA_authors_HR_NULL" && !is.null(mobj$scores)) {
+      mobj$scores
+    } else {
+      calc_sep_score(mobj$dist_mat, bio)
+    }
+    vals <- vapply(metrics, function(m) as.numeric(sc[[m]]), numeric(1))
+    stopifnot(all(is.finite(vals)))
+    out[[mk]] <- data.frame(
+      dataset = "Kidney_KPMP_full",
+      view = kview$view,
+      evaluation_id = "primary",
+      method_key = mk,
+      metric = metrics,
+      value = unname(vals),
+      score_source = score_src,
+      scaled_value = NA_real_,
+      stringsAsFactors = FALSE
+    )
+  }
+  do.call(rbind, out)
+}
+
+kidney_unc_keys <- unique(scores_6_unc$method_key[scores_6_unc$dataset == "Kidney_KPMP_full"])
+kidney_cor_keys <- unique(scores_6_cor_nonlimma$method_key[scores_6_cor_nonlimma$dataset == "Kidney_KPMP_full"])
+scores_6_unc <- rbind(
+  scores_6_unc[scores_6_unc$dataset != "Kidney_KPMP_full", , drop = FALSE],
+  score_kidney_view_rows(kidney_gtf_unc, kidney_unc_keys, "kidney_gtf_20261207_calc_sep_score")[, names(scores_6_unc), drop = FALSE]
+)
+scores_6_cor_nonlimma <- rbind(
+  scores_6_cor_nonlimma[scores_6_cor_nonlimma$dataset != "Kidney_KPMP_full", , drop = FALSE],
+  score_kidney_view_rows(kidney_gtf_cor, kidney_cor_keys, "kidney_harmony_20261208_calc_sep_score")[, names(scores_6_cor_nonlimma), drop = FALSE]
+)
+
+# Refresh Kidney_KPMP_full rows in arrow_7 from post-GTF Stage 5 unc & cor
+kidney_arrow_pairs <- unique(arrow_7[
+  arrow_7$dataset == "Kidney_KPMP_full",
+  c("method_key", "uncorrected_method_key", "method_label"),
+  drop = FALSE
+])
+kidney_arrow_new <- list()
+k_ids <- kidney_gtf_unc$sample_ids
+k_bio <- as.character(kidney_gtf_unc$metadata[k_ids, "condition.l1"])
+k_bat <- as.character(kidney_gtf_unc$metadata[k_ids, "suspension_type"])
+for (idx in seq_len(nrow(kidney_arrow_pairs))) {
+  mk <- kidney_arrow_pairs$method_key[idx]
+  umk <- kidney_arrow_pairs$uncorrected_method_key[idx]
+  mlab <- kidney_arrow_pairs$method_label[idx]
+  u_obj <- kidney_gtf_unc$methods[[umk]]
+  c_obj <- kidney_gtf_cor$methods[[mk]]
+  sc_bu <- calc_sep_score(u_obj$dist_mat, k_bio)
+  sc_tu <- calc_sep_score(u_obj$dist_mat, k_bat)
+  sc_bc <- calc_sep_score(c_obj$dist_mat, k_bio)
+  sc_tc <- calc_sep_score(c_obj$dist_mat, k_bat)
+  kidney_arrow_new[[paste(mk, umk, sep = "::")]] <- data.frame(
+    dataset = "Kidney_KPMP_full",
+    evaluation_id = "primary",
+    batch_column = "suspension_type",
+    method_key = mk,
+    uncorrected_method_key = umk,
+    method_label = mlab,
+    metric = metrics,
+    biological_uncorrected = vapply(metrics, function(m) as.numeric(sc_bu[[m]]), numeric(1)),
+    biological_corrected = vapply(metrics, function(m) as.numeric(sc_bc[[m]]), numeric(1)),
+    batch_uncorrected = vapply(metrics, function(m) as.numeric(sc_tu[[m]]), numeric(1)),
+    batch_corrected = vapply(metrics, function(m) as.numeric(sc_tc[[m]]), numeric(1)),
+    uncorrected_path = u_obj$path,
+    corrected_path = c_obj$path,
+    stringsAsFactors = FALSE
+  )
+}
+arrow_7 <- rbind(
+  arrow_7[arrow_7$dataset != "Kidney_KPMP_full", , drop = FALSE],
+  do.call(rbind, kidney_arrow_new)[, names(arrow_7), drop = FALSE]
+)
+
+# Define unified 15-row method table (7 uncorrected + 7 corrected + 1 Shuffled_baseline)
 ctdrop_2_label <- "CT-drop"
-harmony_ctdrop_2_label <- "Harmony + CT-drop"
 
 row_spec <- tibble::tribble(
   ~row_id,                                     ~method_label,       ~state,        ~corrected_flag, ~correction_method,    ~source_view,
@@ -330,7 +578,6 @@ row_spec <- tibble::tribble(
   "PILOT_hvg2000__corrected",                  "PILOT",             "corrected",   "X",             "Harmony",             "corrected",
   "ECODA_authors_sigdiff_ctdrop_2",            "ECODA_authors",     "corrected",   "X",             ctdrop_2_label,        "clr2",
   "ecoda_unsupervised_harmony__corrected",     "ECODA_Leiden",      "corrected",   "X",             "Harmony",             "corrected",
-  "ECODA_Harmony_Leiden_CLR_sigdiff_ctdrop_2", "ECODA_Leiden",      "corrected",   "X",             harmony_ctdrop_2_label,"clr2",
   "MrVI_hvg2000__uncorrected",                 "MrVI",              "uncorrected", "",              "",                    "uncorrected",
   "GloScope_hvg2000_pcadims30__uncorrected",   "GloScope",          "uncorrected", "",              "",                    "uncorrected",
   "Pseudobulk_hvg2000__uncorrected",           "Pseudobulk",        "uncorrected", "",              "",                    "uncorrected",
@@ -363,14 +610,14 @@ combined_scores <- rbind(
   left_join(row_spec, by = "row_id")
 
 stopifnot(
-  nrow(combined_scores) == 16L * 6L * 5L,
+  nrow(combined_scores) == 15L * 6L * 5L,
   !anyNA(combined_scores$method_label),
   !anyNA(combined_scores$value),
   all(is.finite(combined_scores$value)),
   !anyDuplicated(paste(combined_scores$dataset, combined_scores$row_id, combined_scores$metric, sep = "::"))
 )
 
-# Joint min-max scaling per (dataset, metric) across ALL 16 rows
+# Joint min-max scaling per (dataset, metric) across ALL 15 rows
 combined_scores$scaled_value <- ave(
   combined_scores$value,
   interaction(combined_scores$dataset, combined_scores$metric, drop = TRUE),
@@ -411,7 +658,7 @@ ranking_combined <- overall_means %>%
   left_join(metric_wide, by = "row_id") %>%
   arrange(rank, desc(overall_mean))
 
-# Build 6-cohort arrow table (8 non-NULL method pairs x 6 cohorts x 5 metrics = 240 rows)
+# Build 6-cohort arrow table (7 non-NULL method pairs x 6 cohorts x 5 metrics = 210 rows)
 arrow_nonlimma <- arrow_7[
   arrow_7$dataset %in% retained_cohorts &
     !arrow_7$method_key %in% c("ECODA_authors_HR", "ecoda_unsupervised_harmony_limma"),
@@ -419,7 +666,7 @@ arrow_nonlimma <- arrow_7[
   drop = FALSE
 ]
 arrow_label_map <- c(
-  ecoda_unsupervised_harmony = "ECODA_Leiden: Harmony",
+  ecoda_unsupervised_harmony = "ECODA_Leiden",
   Pseudobulk_hvg2000 = "Pseudobulk",
   GloScope_hvg2000_pcadims30 = "GloScope",
   MrVI_hvg2000 = "MrVI",
@@ -432,8 +679,7 @@ stopifnot(!anyNA(arrow_nonlimma$method_label))
 # Build CT-drop (|ΔCLR| >= 2) arrow rows paired with respective uncorrected baselines
 clr2_arrow_pairs <- tibble::tribble(
   ~method_key,                                 ~uncorrected_method_key, ~method_label,
-  "ECODA_authors_sigdiff_ctdrop_2",            "ECODA_authors_HR",      "ECODA_authors",
-  "ECODA_Harmony_Leiden_CLR_sigdiff_ctdrop_2", "ECODA_seuratres_2",     "ECODA_Leiden: Harmony + CT-drop"
+  "ECODA_authors_sigdiff_ctdrop_2",            "ECODA_authors_HR",      "ECODA_authors"
 )
 
 clr2_arrow_rows <- list()
@@ -464,7 +710,7 @@ for (i in seq_len(nrow(clr2_arrow_pairs))) {
 arrow_6 <- rbind(arrow_nonlimma, do.call(rbind, clr2_arrow_rows))
 rownames(arrow_6) <- NULL
 stopifnot(
-  nrow(arrow_6) == 6L * 8L * 5L,
+  nrow(arrow_6) == 6L * 7L * 5L,
   setequal(unique(arrow_6$dataset), retained_cohorts),
   all(is.finite(as.matrix(arrow_6[, c("biological_uncorrected", "biological_corrected", "batch_uncorrected", "batch_corrected")])))
 )
@@ -479,7 +725,7 @@ saveRDS(
   list(
     schema = "ecoda_batch_6cohort_release_20261126_v1",
     retained_cohorts = retained_cohorts,
-    excluded = c("Alzheimer", "Lung", "Kidney_KPMP_full:tissue", "ECODA_authors_limma", "ECODA_Harmony_Leiden_limma", "droplow50pct"),
+    excluded = c("Alzheimer", "Lung", "Kidney_KPMP_full:tissue", "ECODA_authors_limma", "ECODA_Harmony_Leiden_limma", "ECODA_Harmony_Leiden_CLR_sigdiff_ctdrop_2", "droplow50pct"),
     ranking_combined = ranking_combined,
     scores_combined = combined_scores,
     arrow_scores = arrow_6,
@@ -488,7 +734,7 @@ saveRDS(
   file.path(out_release_dir, "batch_6cohort_summary.rds")
 )
 
-cat("\n=== 6-Cohort Combined Ranking (Joint Min-Max Scaled Across All 16 Rows) ===\n")
+cat("\n=== 6-Cohort Combined Ranking (Joint Min-Max Scaled Across All 15 Rows) ===\n")
 print(
   ranking_combined[, c("rank", "method_label", "corrected_flag", "correction_method", "overall_mean",
                        paste0("Dataset__", retained_cohorts),
@@ -497,7 +743,7 @@ print(
   digits = 4
 )
 
-message("\n=== Step 2: Figure 5A (16-row Combined Ranked Funkyheatmap) ===")
+message("\n=== Step 2: Figure 5A (15-row Combined Ranked Funkyheatmap) ===")
 dir.create("plots", recursive = TRUE, showWarnings = FALSE)
 
 build_batch_6cohort_funkyheatmap <- function(ranking_df, output_pdf, plot_width = 14.2, plot_height = 7.8) {
@@ -506,7 +752,6 @@ build_batch_6cohort_funkyheatmap <- function(ranking_df, output_pdf, plot_width 
     transmute(
       id = row_id,
       method = method_label,
-      Corrected = corrected_flag,
       Correction = correction_method,
       Overall_Score = overall_mean,
       Dataset__Breast_cancer = Dataset__Breast_cancer,
@@ -523,16 +768,15 @@ build_batch_6cohort_funkyheatmap <- function(ranking_df, output_pdf, plot_width 
     )
 
   # Rename dataset columns to clean display names
-  ds_display_order <- unname(cohort_display_map[retained_cohorts])
+  ds_display_order <- unname(cohort_fig5_map[retained_cohorts])
   for (ds in retained_cohorts) {
-    colnames(fh_data)[colnames(fh_data) == paste0("Dataset__", ds)] <- paste0("Dataset__", cohort_display_map[[ds]])
+    colnames(fh_data)[colnames(fh_data) == paste0("Dataset__", ds)] <- paste0("Dataset__", cohort_fig5_map[[ds]])
   }
 
   info_method <- tibble::tribble(
     ~id,          ~group, ~name,        ~geom,  ~palette,           ~options,
     "method",     "",     "",           "text", NA_character_,      list(hjust = 0, width = 5.6),
-    "Corrected",  "",     "Corrected",  "text", NA_character_,      list(hjust = 0.5, width = 2.0),
-    "Correction", "",     "Correction", "text", NA_character_,      list(hjust = 0.5, width = 6.4)
+    "Correction", "",     "Correction", "text", NA_character_,      list(hjust = 0.5, width = 4.6)
   )
   info_overall <- tibble::tribble(
     ~id,             ~group,    ~name,   ~geom, ~palette,           ~options,
@@ -586,94 +830,23 @@ build_batch_6cohort_funkyheatmap <- function(ranking_df, output_pdf, plot_width 
     )
   )
 
-  ns_fh <- asNamespace("funkyheatmap")
   position_args <- funkyheatmap::position_arguments(
     col_width = 1.5,
     col_space = 0.25,
-    col_annot_offset = 5.4,
-    expand_ymax = 0.15
+    col_annot_offset = 7.4,
+    expand_ymax = 0.20
   )
 
-  data_v <- ns_fh$verify_data(fh_data)
-  col_v <- ns_fh$verify_column_info(column_info, data_v)
-  row_v <- ns_fh$verify_row_info(NULL, data_v)
-  cg_v <- ns_fh$verify_column_groups(column_groups, col_v)
-  rg_v <- ns_fh$verify_row_groups(NULL, row_v)
-  pal_v <- ns_fh$verify_palettes(palettes, col_v, data_v)
-  leg_v <- ns_fh$verify_legends(legends, pal_v, col_v, data_v)
-
-  geom_positions <- ns_fh$calculate_geom_positions(
-    data_v, col_v, row_v, cg_v, rg_v, pal_v, position_args,
-    scale_column = FALSE, add_abc = TRUE
+  out <- funkyheatmap::funky_heatmap(
+    fh_data,
+    column_info = column_info,
+    column_groups = column_groups,
+    palettes = palettes,
+    legends = legends,
+    position_args = position_args,
+    scale_column = FALSE,
+    add_abc = TRUE
   )
-
-  # Style row labels: bold #000000 for corrected methods, plain muted gray #555555 for uncorrected/baseline
-  is_cor <- setNames(ranking_df$state == "corrected", ranking_df$row_id)
-  if ("text_data" %in% names(geom_positions) && nrow(geom_positions$text_data) > 0) {
-    td <- geom_positions$text_data
-    if (!"fontface" %in% names(td)) td$fontface <- "plain"
-    if (!"colour" %in% names(td)) td$colour <- "black"
-    td$fontface[is.na(td$fontface)] <- "plain"
-    td$colour[is.na(td$colour)] <- "black"
-
-    idx_method <- which(td$column_id == "method")
-    if (length(idx_method)) {
-      rids <- td$row_id[idx_method]
-      cor_vec <- unname(is_cor[rids])
-      td$fontface[idx_method] <- ifelse(cor_vec, "bold", "plain")
-      td$colour[idx_method] <- ifelse(cor_vec, "#000000", "#555555")
-    }
-
-    idx_cor <- which(td$column_id == "Corrected")
-    if (length(idx_cor)) {
-      td$fontface[idx_cor] <- ifelse(td$label_value[idx_cor] == "X", "bold", "plain")
-      td$colour[idx_cor] <- ifelse(td$label_value[idx_cor] == "X", "#000000", "#555555")
-    }
-
-    idx_corr_col <- which(td$column_id == "Correction")
-    if (length(idx_corr_col)) {
-      rids <- td$row_id[idx_corr_col]
-      cor_vec <- unname(is_cor[rids])
-      td$fontface[idx_corr_col] <- "plain"
-      td$colour[idx_corr_col] <- ifelse(cor_vec, "#000000", "#555555")
-    }
-    geom_positions$text_data <- td
-  }
-
-  main_plot <- ns_fh$compose_ggplot(geom_positions, position_args)
-
-  geom_legend_funs <- list(
-    funkyrect = ns_fh$create_funkyrect_legend,
-    circle = ns_fh$create_circle_legend,
-    rect = ns_fh$create_rect_legend,
-    pie = ns_fh$create_pie_legend,
-    text = ns_fh$create_text_legend,
-    image = ns_fh$create_image_legend,
-    bar = ns_fh$create_bar_legend
-  )
-  legend_plots <- list()
-  for (legend in leg_v) {
-    if (isTRUE(legend$enabled)) {
-      legend_fun <- geom_legend_funs[[legend$geom]]
-      legend_args <- legend
-      legend_args$geom <- NULL
-      legend_args$enabled <- NULL
-      legend_args$palette <- NULL
-      legend_args$position_args <- position_args
-      legend_plots <- c(legend_plots, list(do.call(legend_fun, legend_args)))
-    }
-  }
-  legend_widths <- vapply(legend_plots, function(x) x$width, numeric(1))
-  legend_heights <- vapply(legend_plots, function(x) x$height, numeric(1))
-  out <- patchwork::wrap_plots(
-    main_plot,
-    patchwork::plot_spacer(),
-    patchwork::wrap_plots(legend_plots, nrow = 1, widths = legend_widths),
-    ncol = 1,
-    heights = c(main_plot$height, 0.1, max(legend_heights))
-  )
-  out$width <- max(main_plot$width, sum(legend_widths))
-  out$height <- main_plot$height + 0.1 + max(legend_heights)
 
   ggsave(output_pdf, plot = out, width = plot_width, height = plot_height, device = cairo_pdf)
   invisible(out)
@@ -691,8 +864,7 @@ dir.create(arrow_companion_dir, recursive = TRUE, showWarnings = FALSE)
 
 arrow_method_order <- c(
   "ECODA_authors",
-  "ECODA_Leiden: Harmony",
-  "ECODA_Leiden: Harmony + CT-drop",
+  "ECODA_Leiden",
   "MrVI",
   "GloScope",
   "Pseudobulk",
@@ -701,15 +873,15 @@ arrow_method_order <- c(
 )
 
 palette_arrows <- setNames(
-  c("#1B9E77", "#0072B2", "#984EA3", "#E69F00", "#56B4E9", "#D55E00", "#CC79A7", "#4D4D4D"),
+  c("#1B9E77", "#0072B2", "#E69F00", "#56B4E9", "#D55E00", "#CC79A7", "#4D4D4D"),
   arrow_method_order
 )
 
 build_arrow_panel_figure_6cohort <- function(arrow_df, metric_name) {
   sub <- arrow_df[arrow_df$metric == metric_name, , drop = FALSE]
   sub$dataset_label <- factor(
-    cohort_display_map[sub$dataset],
-    levels = unname(cohort_display_map[retained_cohorts])
+    cohort_fig5_map[sub$dataset],
+    levels = unname(cohort_fig5_map[retained_cohorts])
   )
   sub$method <- factor(sub$method_label, levels = arrow_method_order)
   stopifnot(!anyNA(sub$dataset_label), !anyNA(sub$method))
@@ -845,7 +1017,7 @@ ggsave(file.path("plots", "Figure_5.pdf"), fig5_combined, width = 14.2, height =
 ggsave(file.path("plots", "Figure_5.png"), fig5_combined, width = 14.2, height = 14.6, dpi = 220)
 message("Wrote plots/Figure_5.{pdf,png} and Figure_5_A/B standalone PDFs.")
 
-message("\n=== Step 4: SF26 (Supp_fig_TMP_ECODA_becm_comp_ANOSIM, 2x3, limma and droplow50pct hidden) ===")
+message("\n=== Step 4: SF38 (Supp_fig_38_ECODA_batch_mitigation_ANOSIM, 2x3, limma and droplow50pct hidden) ===")
 build_becm_anosim_6cohort <- function(scores_df) {
   # Filter to the 6 retained cohorts and hide limma + droplow50pct variants
   data <- scores_df[
@@ -904,7 +1076,7 @@ build_becm_anosim_6cohort <- function(scores_df) {
     n_auth <- d_ds$n_initial[d_ds$method_id == "ECODA_authors_uncorrected"]
     n_harm <- d_ds$n_initial[d_ds$method_id == "ECODA_Harmony_Leiden_CLR"]
     stopifnot(length(n_auth) == 1L, length(n_harm) == 1L)
-    strip_txt <- paste0(cohort_display_map[[ds]], "\n(", n_auth, " author / ", n_harm, " Harmony cell types)")
+    strip_txt <- paste0(cohort_author_map[[ds]], "\n(", n_auth, " author / ", n_harm, " Leiden cell types)")
     d_ds$strip <- factor(strip_txt, levels = strip_txt)
 
     traj <- d_ds[grepl("^ECODA_authors_sigdiff_ctdrop_", d_ds$method_id) |
@@ -999,11 +1171,10 @@ build_becm_anosim_6cohort <- function(scores_df) {
 }
 
 p_becm <- build_becm_anosim_6cohort(becm_cache$scores)
-ggsave(file.path("plots", "Supp_fig_TMP_ECODA_becm_comp_ANOSIM.pdf"), p_becm, width = 13.5, height = 8.2, device = cairo_pdf)
-ggsave(file.path("plots", "Supp_fig_TMP_ECODA_becm_comp_ANOSIM.png"), p_becm, width = 13.5, height = 8.2, dpi = 220)
-message("Wrote plots/Supp_fig_TMP_ECODA_becm_comp_ANOSIM.{pdf,png}.")
+ggsave(file.path("plots", "Supp_fig_38_ECODA_batch_mitigation_ANOSIM.pdf"), p_becm, width = 13.5, height = 8.2, device = cairo_pdf)
+message("Wrote plots/Supp_fig_38_ECODA_batch_mitigation_ANOSIM.pdf.")
 
-message("\n=== Step 5: BatchMDS (SF27-SF32, internal with scores + publication clean) ===")
+message("\n=== Step 5: BatchMDS (SF26-SF31, internal with scores + publication clean) ===")
 release_path <- normalizePath("data/derived/batch_access_v2/batch_analysis_release.rds", mustWork = TRUE)
 release_md5 <- unname(tools::md5sum(release_path))
 ctrl_unc <- read_batch_release_control(release_path, release_md5, "batch_effect_uncorrected")
@@ -1012,7 +1183,7 @@ lupus_local_dir <- normalizePath("data/derived/lupus_strict_stage5_20261121", mu
 
 unc_datasets <- list()
 cor_datasets <- list()
-for (ds in setdiff(retained_cohorts, "Lupus_PBMC")) {
+for (ds in setdiff(retained_cohorts, c("Lupus_PBMC", "Kidney_KPMP_full"))) {
   left <- load_batch_release_dataset(ctrl_unc, ds)
   right <- load_batch_release_dataset(ctrl_cor, ds)
   prim <- right$primary_evaluation
@@ -1028,6 +1199,8 @@ for (ds in setdiff(retained_cohorts, "Lupus_PBMC")) {
 }
 unc_datasets[["Lupus_PBMC"]] <- load_strict_lupus_view("batch_effect_uncorrected", lupus_local_dir)
 cor_datasets[["Lupus_PBMC"]] <- load_strict_lupus_view("batch_effect_corrected", lupus_local_dir)
+unc_datasets[["Kidney_KPMP_full"]] <- kidney_gtf_unc
+cor_datasets[["Kidney_KPMP_full"]] <- kidney_gtf_cor
 
 # Attach CLR >= 2 drop dist_mat from comparison_cache.rds (verified sample order)
 for (ds in retained_cohorts) {
@@ -1045,8 +1218,7 @@ for (ds in retained_cohorts) {
 mds_rows <- tibble::tribble(
   ~row_label,                         ~unc_key,            ~cor_key,
   "ECODA_authors",                    "ECODA_authors_HR",  "ECODA_authors_sigdiff_ctdrop_2",
-  "ECODA_Leiden: Harmony",            "ECODA_seuratres_2", "ecoda_unsupervised_harmony",
-  "ECODA_Leiden: Harmony + CT-drop",  "ECODA_seuratres_2", "ECODA_Harmony_Leiden_CLR_sigdiff_ctdrop_2",
+  "ECODA_Leiden",                     "ECODA_seuratres_2", "ecoda_unsupervised_harmony",
   "Pseudobulk",                       "Pseudobulk_hvg2000","Pseudobulk_hvg2000",
   "GloScope",                         "GloScope_hvg2000_pcadims30", "GloScope_hvg2000_pcadims30",
   "MrVI",                             "MrVI_hvg2000",      "MrVI_hvg2000",
@@ -1224,9 +1396,9 @@ build_cohort_4col_mds <- function(ds, include_scores = TRUE) {
   body_grid <- patchwork::wrap_plots(c(list(header_row), row_grobs), ncol = 1, heights = c(0.30, rep(1, nrow(mds_rows))))
   legends_row <- cowplot::plot_grid(NULL, leg_tech, NULL, leg_bio, ncol = 4, rel_widths = c(0.64, 2.0, 0.07, 2.0))
   title_txt <- if (include_scores) {
-    paste0(cohort_display_map[[ds]], " (n = ", length(ids), " samples) | Batch vs Biological MDS")
+    paste0(cohort_author_map[[ds]], " (n = ", length(ids), " samples) | Batch vs Biological MDS")
   } else {
-    cohort_display_map[[ds]]
+    cohort_author_map[[ds]]
   }
   title_grob <- cowplot::ggdraw() + cowplot::draw_label(
     title_txt, fontface = "bold", size = if (include_scores) 18 else 19, x = 0.5, y = 0.5
@@ -1251,15 +1423,24 @@ if (file.exists(alz_pub)) {
   message("Moved plots/Supp_fig_TMP_BatchMDS_Alzheimer.pdf to ", internal_mds_dir)
 }
 
+supp_fig_mds_map <- c(
+  Breast_cancer = "Supp_fig_26_BatchMDS_Breast_cancer.pdf",
+  Covid19_PBMC = "Supp_fig_27_BatchMDS_Covid19_PBMC.pdf",
+  Joanito = "Supp_fig_28_BatchMDS_Joanito.pdf",
+  Kidney_KPMP_full = "Supp_fig_29_BatchMDS_Kidney_KPMP_full.pdf",
+  Lupus_PBMC = "Supp_fig_30_BatchMDS_Lupus_PBMC.pdf",
+  Stephenson = "Supp_fig_31_BatchMDS_Stephenson.pdf"
+)
+
 for (ds in retained_cohorts) {
   fig_internal <- build_cohort_4col_mds(ds, include_scores = TRUE)
   out_int <- file.path(internal_mds_dir, paste0("BatchMDS_", ds, "_with_scores.pdf"))
-  ggsave(out_int, fig_internal, width = 13.5, height = 21.5, device = cairo_pdf)
+  ggsave(out_int, fig_internal, width = 13.5, height = 19.0, device = cairo_pdf)
   message("Wrote ", out_int)
 
   fig_pub <- build_cohort_4col_mds(ds, include_scores = FALSE)
-  out_pub <- file.path("plots", paste0("Supp_fig_TMP_BatchMDS_", ds, ".pdf"))
-  ggsave(out_pub, fig_pub, width = 13.5, height = 19.5, device = cairo_pdf)
+  out_pub <- file.path("plots", supp_fig_mds_map[[ds]])
+  ggsave(out_pub, fig_pub, width = 13.5, height = 17.2, device = cairo_pdf)
   message("Wrote ", out_pub)
 }
 

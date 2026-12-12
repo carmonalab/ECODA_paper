@@ -2413,13 +2413,13 @@ scientific_A_10n <- function(x) {
   s_converted <- gsub("e\\+", " %*% 10^", s) 
   return(parse(text = s_converted)) 
 }
-# Fit and draw the regression in log10(number of cells) / log10(response)
+# Fit and draw the regression in log10(x_col) / log10(response)
 # coordinates. The raw axes are log-scaled below, so the displayed line is
 # straight in the same log-log space used for the model.
-fit_log_log_lines <- function(data, y_col) {
+fit_log_log_lines <- function(data, y_col, x_col = "n_cells") {
   groups <- split(data, data$method)
   dplyr::bind_rows(lapply(groups, function(df) {
-    x <- as.numeric(df$n_cells)
+    x <- as.numeric(df[[x_col]])
     y <- as.numeric(df[[y_col]])
     keep <- is.finite(x) & x > 0 & is.finite(y) & y > 0
     x <- x[keep]
@@ -2431,15 +2431,16 @@ fit_log_log_lines <- function(data, y_col) {
       log10(max(x)),
       length.out = 100L
     )
-    data.frame(
+    out <- data.frame(
       method = as.character(df$method[[1L]]),
-      n_cells = x_grid,
       fitted = 10^stats::predict(
         fit,
         newdata = data.frame(x = x_grid)
       ),
       stringsAsFactors = FALSE
     )
+    out[[x_col]] <- x_grid
+    out
   }))
 }
 # Place labels in a deterministic right-hand lane. Repulsion in raw

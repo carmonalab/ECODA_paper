@@ -808,7 +808,7 @@ becm_anosim_summary <- function(scores, datasets = becm_retained_6_datasets,
     authors <- initial$n_initial[initial$method_id == "ECODA_authors_uncorrected"]
     harmony <- initial$n_initial[initial$method_id == "ECODA_Harmony_Leiden_CLR"]
     stopifnot(length(authors) == 1L, length(harmony) == 1L)
-    paste0(dataset, " (", authors, " author / ", harmony, " Harmony cell types)")
+    paste0(dataset, " (", authors, " author / ", harmony, " Leiden cell types)")
   }, character(1)), unique(data$dataset))
   ggplot2::ggplot(points, ggplot2::aes(x=biological_anosim, y=batch_anosim,
     colour=series, shape=series)) +

@@ -140,6 +140,6 @@ p <- ggplot(df_sub, aes(x = gene, y = cluster_key)) +
     legend.position = "right"
   )
 
-ggsave(file.path(root, "plots/Supp_fig_TMP_Adams_marker_dotplot_leiden5.pdf"), plot = p, width = 14.5, height = 10.5)
-ggsave(file.path(root, "plots/Supp_fig_TMP_Adams_marker_dotplot_leiden5.png"), plot = p, width = 14.5, height = 10.5, dpi = 250)
-cat("Wrote plots/Supp_fig_TMP_Adams_marker_dotplot_leiden5.{pdf,png}\n")
+ggsave(file.path(root, "plots/Supp_fig_22_Adams_marker_dotplot_leiden5.pdf"), plot = p, width = 14.5, height = 10.5)
+ggsave(file.path(root, "plots/Supp_fig_22_Adams_marker_dotplot_leiden5.png"), plot = p, width = 14.5, height = 10.5, dpi = 250)
+cat("Wrote plots/Supp_fig_22_Adams_marker_dotplot_leiden5.{pdf,png}\n")

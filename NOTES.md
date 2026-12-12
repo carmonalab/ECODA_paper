@@ -1392,3 +1392,115 @@ into separate technology clusters. This is **not** a processing error:
   freeze–thaw, plus Multiome permeabilization/Tn5 transposition), producing a
   within-cell-type 50D shift rather than disjoint global clusters.
 
+
+---
+
+## Kidney KPMP (`Kidney_KPMP_full`) Symmetric GTF Harmonization (Option A) — 2026-12-07
+
+### Root Cause & Upstream Fix (Pipeline 2)
+Forensic audit of the downloaded CZ CELLxGENE Kidney KPMP H5AD (`Kidney_KPMP_full.h5ad`, Lake et al., *Nature* 2023; `304,652` cells × `33,140` genes; `88` specimens; `80` retained after `region.l1 != "Papilla"` and `>= 500` cells/specimen: `35` `nucleus`, `45` `cell`) established that 17 single-cell specimens (`cell_B`) were re-quantified against an unfiltered GTF while 28 single-cell (`cell_A`) and 35 single-nucleus (`nucleus`) specimens share the standard Cell Ranger filtered GTF.
+
+To harmonize the gene universe without touching biological labels (`condition.l1` never accessed), we implemented **Option A symmetric GTF harmonization** in [`src/2_dataset_specific_preprocessing/1.8.1_filter_kidney_kpmp_gtf.py`](file:///Users/christianhalter/Desktop/ECODA_paper/src/2_dataset_specific_preprocessing/1.8.1_filter_kidney_kpmp_gtf.py) (registered as explicit selector `kidney_kpmp_gtf_filter` in [`src/2_dataset_specific_preprocessing/1_submit_hpc.sh`](file:///Users/christianhalter/Desktop/ECODA_paper/src/2_dataset_specific_preprocessing/1_submit_hpc.sh), verified by [`tests/test_kidney_kpmp_gtf_filter.py`](file:///Users/christianhalter/Desktop/ECODA_paper/tests/test_kidney_kpmp_gtf_filter.py), commits `707524f3` & `1de31ed1`):
+- **Technical split (zero label leakage):** Within `suspension_type == "cell"`, `MT-RNR2` (`ENSG00000210082`) count `> 0` cleanly partitions `17` `cell_B` vs `28` `cell_A` specimens (`35` `nucleus` all `0`).
+- **Removed genes (`4,294 / 33,140`; `28,846` retained in Stage 2; `28,726` after Stage 3 `min_cells=3`):**
+  - **`cell_B_only` (`sum_A == 0 & sum_N == 0 & sum_B > 0`): `3,652` genes** — predominantly `processed_pseudogene` (`1,083`), `lncRNA` (`943`), `transcribed_unprocessed_pseudogene` (`487`), `TEC` (`429`), `transcribed_processed_pseudogene` (`296`), `misc_RNA` (`119`), `transcribed_unitary_pseudogene` (`73`), `unprocessed_pseudogene` (`64`), `protein_coding` (`57`, incl. `GPX1`), `snRNA` (`33`), `Mt_tRNA` (`21`), `snoRNA` (`20`), `Mt_rRNA` (`2`: `MT-RNR2`, `MT-RNR1`), plus `miRNA`/`scaRNA`/`vault_RNA`/`unitary_pseudogene`/`IG_V`/`TR_V`.
+  - **`cell_B_absent` (`sum_A > 0 & sum_N > 0 & sum_B == 0`): `642` genes** — predominantly `lncRNA` (`367`), `protein_coding` (`256`, incl. `CDK3`, `RBAK-RBAKDN`), `IG_V_gene` (`8`), `transcribed_unprocessed_pseudogene` (`5`), `TR_V_gene` (`3`).
+  - Both `adata.X` and `adata.raw` filtered identically; raw CELLxGENE source untouched.
+  - Full removed-gene ledger: `data/derived/kidney_kpmp_gtf_20261207/stage2/kidney_kpmp_gtf_removed_genes.csv` (and `kidney_kpmp_gtf_summary.json`).
+
+### Before vs. After Kidney KPMP Metrics (Corrected Biological & Batch ANOSIM)
+| Method | Bio ANOSIM (Before → After) | Batch ANOSIM (Before → After) | Key Effect |
+|---|---:|---:|---|
+| **MrVI** | `0.354 → 0.418` (`+0.064`) | `0.216 → 0.198` | Strongest corrected Kidney bio recovery (#2 of 6 cohorts) |
+| **Pseudobulk (`limma`)** | `0.169 → 0.307` (`+0.139`) | `-0.004 → -0.031` (Mod `0.86 → 0.144`) | Eliminated 3-band `cell_A`/`nucleus`/`cell_B` sandwich |
+| **ECODA_authors (`CT-drop`)** | `0.207 → 0.207` (`0.000`) | `0.283 → 0.283` | Author `subclass.l3` invariant (`10/76` dropped) |
+| **PILOT (`Harmony`)** | `0.120 → 0.121` (`+0.000`) | `0.351 → 0.339` | Slight batch reduction |
+| **QOT (`Harmony`)** | `0.114 → 0.119` (`+0.005`) | `0.973 → 0.967` | Minor improvement |
+| **ECODA_Leiden (`Harmony`)** | `0.053 → 0.105` (`+0.052`) | `0.981 → 0.985` | Nearly doubled bio ANOSIM; disjoint `cell_A`/`cell_B` split eliminated |
+| **GloScope (`Harmony`)** | `0.087 → 0.102` (`+0.015`) | `0.943 → 0.949` | Modest bio gain |
+
+Updated 15-row Figure 5A 6-cohort means: `MrVI (X)` `0.761`, `ECODA_authors (X, CT-drop)` `0.727`, `ECODA_authors (unc)` `0.699`, `ECODA_Leiden (X, Harmony)` `0.685`, `GloScope (X, Harmony)` `0.673`, `ECODA_Leiden (unc)` `0.594`, `GloScope (unc)` `0.582`, `Pseudobulk (X, limma)` `0.550`, `MrVI (unc)` `0.547`, `Pseudobulk (unc)` `0.480`, `QOT (X)` `0.430`, `QOT (unc)` `0.405`, `PILOT (X)` `0.265`, `PILOT (unc)` `0.265`, `Shuffled_baseline` `0.098`.
+
+
+---
+
+## Kidney KPMP (`Kidney_KPMP_full`) Harmony Parameter Screen (Diagnostic Only) — 2026-12-07
+
+**Scope:** Diagnostic parameter screen ONLY on post-GTF `Kidney_KPMP_full` (`283,290` cells, `80` samples; read-only input `X_pca_batch_effect_corrected_hvg2000` from `stage3_kidney_gtf_20261207_v1`; `harmonypy 2.0.0`, `vars_use=['suspension_type']`, `nclust=100`, `random_state=0`). **No Stage 3/Stage 5 reprocessing launched and no canonical H5AD or manuscript files modified.**
+
+- **Bamboo diagnostic run:** SLURM job `4974063` (`COMPLETED`, exit `0`) under `~/scratch/ECODA_paper/_ecoda_runs/diag_kidney_harmony_screen_20261207_v1/`.
+- **Local mirrored compact outputs:** `data/derived/kidney_harmony_param_screen_20261207/` (`metrics_summary.csv` + 7 × `100,000`-cell batch-balanced `*_display.feather`).
+- **Internal diagnostic PDFs** (rendered by `src/notebooks/plot_kidney_harmony_param_screen.py`, visually verified):
+  - `plots/internal_diagnostics/Kidney_KPMP_full_harmony_param_screen_UMAP.pdf`
+  - `plots/internal_diagnostics/Kidney_KPMP_full_harmony_param_screen_metrics.pdf`
+
+| Config | Params (`θ, σ, λ, ε, max_iter`) | Iters | Weighted Purity | Cells ≥95% Pure | 50D Batch R² | Max PC R² | Centroid L2 | 50D `iLISI` | 50D `cLISI_l1` | 50D `cLISI_l3` | Leiden Clust | `ECODA_Leiden` Bio ANOSIM | `ECODA_Leiden` Batch ANOSIM |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `default` | `2, 0.1, auto, 1e-2, 10` | 1 | 0.9541 | 68.4% | 0.0595 | 0.5646 | 9.56 | 0.0353 | 0.9913 | 0.9931 | 65 | 0.132 | 0.984 |
+| `theta4` | `4, 0.1, auto, 1e-4, 15` | 15 | 0.6910 | 4.4% | 0.0113 | 0.1762 | 3.83 | 0.1503 | 0.9914 | 0.9930 | 52 | 0.249 | 0.618 |
+| `theta6` | `6, 0.1, auto, 1e-4, 15` | 15 | 0.6630 | 4.0% | 0.0085 | 0.1458 | 3.30 | 0.1576 | 0.9914 | 0.9930 | 52 | 0.240 | 0.566 |
+| `theta8` | `8, 0.1, auto, 1e-4, 15` | 15 | 0.6565 | 0.4% | 0.0074 | 0.1351 | 3.08 | 0.1612 | 0.9914 | 0.9930 | 52 | 0.242 | 0.629 |
+| `theta4_sigma0.2` | `4, 0.2, auto, 1e-4, 15` | 15 | 0.6434 | 0.0% | 0.0055 | 0.1082 | 2.66 | 0.1106 | 0.9915 | 0.9932 | 60 | 0.166 | 0.852 |
+| **`theta4_lamb0.5`** | **`4, 0.1, 0.5, 1e-4, 15`** | **12** | **0.6557** | **0.0%** | **0.0030** | **0.0164** | **1.97** | **0.1813** | **0.9917** | **0.9931** | **54** | **0.366** | **0.377** |
+| `theta6_sigma0.2` | `6, 0.2, auto, 1e-4, 15` | 15 | 0.6396 | 0.0% | 0.0050 | 0.1018 | 2.54 | 0.1092 | 0.9914 | 0.9932 | 61 | 0.158 | 0.855 |
+
+### Key Takeaways
+- **Why `default` under-corrected:** `harmonypy 2.0.0` defaults (`epsilon_harmony=1e-2`, `theta=2`, `lamb=auto`) terminated after **1 iteration**, leaving `68.4%` of cells in `>=95%` batch-pure Harmony clusters (`iLISI=0.0353`, `batch_ANOSIM=0.984`).
+- **Clear Pareto winner (`theta4_lamb0.5`):** Fixing `lamb=0.5` with `theta=4, sigma=0.1, eps=1e-4, max_iter=15` converged cleanly in `12` iterations, reduced `batch_R2` 20× (`0.0595 → 0.0030`) and `max_pc_R2` 34× (`0.5646 → 0.0164`), raised 50D `iLISI` 5.1× (`0.0353 → 0.1813`) with **zero loss in cell-type preservation** (`cLISI_l1=0.9917` highest of all 7; `cLISI_l3=0.9931` identical to default), and lifted downstream `ECODA_Leiden` `bio_ANOSIM` 2.8× (`0.132 → 0.366`) while cutting `batch_ANOSIM` (`0.984 → 0.377`).
+- **Higher `sigma=0.2` (`theta4_sigma0.2`, `theta6_sigma0.2`) hurt local mixing** (`iLISI ~ 0.11`, `batch_ANOSIM ~ 0.85`), and higher `theta` alone with `lamb=auto` (`theta4`/`6`/`8`) plateaued at `iLISI 0.150–0.161` and `bio_ANOSIM 0.240–0.249` because `harmonypy 2.0.0`'s dynamic ridge penalty (`alpha=0.2`) over-regularizes at `N=283k`.
+
+
+---
+
+## Kidney KPMP (`Kidney_KPMP_full`) Improved Harmony Integration (`theta4_lamb0.5`) — 2026-12-08
+
+### Code & Scientific Rationale
+Following symmetric GTF harmonization (`2026-12-07`), default `harmonypy 2.0.0` (`theta=2.0, lamb=1.0`) still left severe `cell` vs `nucleus` separation in the Lake et al. kidney atlas (50D batch iLISI `0.0353`, `ECODA_Leiden` batch ANOSIM `0.9851`, bio ANOSIM `0.1053`). To enable stronger cross-modality (`scRNA`/`snRNA`) mixing without label leakage (`condition.l1` never accessed), we added an explicit dataset/view-scoped Harmony parameter override in [`src/3_scrnaseq_preprocessing/1.1.1_preprocess.py`](file:///Users/christianhalter/Desktop/ECODA_paper/src/3_scrnaseq_preprocessing/1.1.1_preprocess.py) (verified by [`tests/test_harmony_param_overrides.py`](file:///Users/christianhalter/Desktop/ECODA_paper/tests/test_harmony_param_overrides.py), commit `eb71950b50589880560f8058e16acae341ab4555`):
+- `HARMONY_PARAM_OVERRIDES[("Kidney_KPMP_full", "batch_effect_corrected")]`: `theta=4.0, sigma=0.1, lamb=0.5, nclust=100, epsilon_harmony=1e-4, max_iter_harmony=15, random_state=0` (recorded in `adata.uns["harmony_params"]`; `uns["batch_contract"]` and `datasets.json` unchanged).
+
+### Before (2026-12-07 GTF default Harmony) → After (2026-12-08 `theta4_lamb0.5`) Kidney KPMP Metrics
+| Method | Bio ANOSIM (Unc / Before Cor → After Cor) | Batch ANOSIM (Unc / Before Cor → After Cor) | Bio ARI (Before → After Cor) | Batch ARI (Before → After Cor) |
+|---|---:|---:|---:|---:|
+| **MrVI** | `0.1277` / `0.4177 → 0.4177` | `0.9987` / `0.1983 → 0.1983` | `0.3641 → 0.3641` | `0.0103 → 0.0103` |
+| **ECODA_Leiden (`Harmony`)** | `0.1040` / `0.1053 → 0.4018` (`+0.2965`) | `0.9992` / `0.9851 → 0.4265` (`-0.5586`) | `0.1102 → 0.3919` | `1.0000 → 0.0157` |
+| **GloScope (`Harmony`)** | `0.0817` / `0.1015 → 0.3294` (`+0.2279`) | `0.9948` / `0.9491 → 0.1879` (`-0.7612`) | `0.2257 → 0.3298` | `1.0000 → 0.1117` |
+| **Pseudobulk (`limma`)** | `0.0737` / `0.3075 → 0.3075` | `1.0000` / `-0.0308 → -0.0308` | `0.2011 → 0.2011` | `0.0299 → 0.0299` |
+| **QOT (`Harmony`)** | `0.1017` / `0.1187 → 0.2678` (`+0.1491`) | `0.9989` / `0.9671 → 0.1441` (`-0.8230`) | `0.0433 → 0.2081` | `1.0000 → 0.0439` |
+| **ECODA_authors (`CT-drop`)** | `0.1687` / `0.2069 → 0.2069` | `0.5540` / `0.2831 → 0.2831` | `0.1829 → 0.1829` | `0.0806 → 0.0806` |
+| **PILOT (`Harmony`)** | `0.0964` / `0.1206 → 0.1508` (`+0.0302`) | `0.4946` / `0.3386 → 0.1332` (`-0.2054`) | `0.0009 → 0.1023` | `0.3985 → 0.0059` |
+
+### Updated 15-Row Figure 5A Overall Means (6 Cohorts)
+1. `MrVI (X, MrVI)`: `0.7586` (before `0.7609`, #1→#1)
+2. `ECODA_Leiden (X, Harmony)`: `0.7418` (before `0.6851`, **#4→#2**)
+3. `ECODA_authors (X, CT-drop)`: `0.7257` (before `0.7269`, #2→#3)
+4. `GloScope (X, Harmony)`: `0.7060` (before `0.6727`, **#5→#4**)
+5. `ECODA_authors (unc)`: `0.6989` (before `0.6993`, #3→#5)
+6. `ECODA_Leiden (unc)`: `0.5930` (#6)
+7. `GloScope (unc)`: `0.5812` (#7)
+8. `Pseudobulk (X, limma)`: `0.5483` (#8)
+9. `MrVI (unc)`: `0.5465` (#9)
+10. `Pseudobulk (unc)`: `0.4787` (#10)
+11. `QOT (X, Harmony)`: `0.4596` (before `0.4302`, #11)
+12. `QOT (unc)`: `0.4051` (#12)
+13. `PILOT (X, Harmony)`: `0.2751` (before `0.2646`, #13)
+14. `PILOT (unc)`: `0.2645` (#14)
+15. `Shuffled_baseline`: `0.0977` (#15)
+
+---
+
+## Kidney KPMP (`Kidney_KPMP_full`) Extended 18-Config Harmony Parameter Screen (Diagnostic Only) — 2026-12-08
+
+**Scope:** Diagnostic parameter screen ONLY on post-GTF `Kidney_KPMP_full` (`283,290` cells, `80` samples; read-only `X_pca_batch_effect_corrected_hvg2000` from `stage3_kidney_gtf_20261207_v1`; `harmonypy 2.0.0`, `vars_use=['suspension_type']`, `random_state=0`, `eps=1e-4`, `max_iter=25`, plus `default` anchor). **No Stage 3/Stage 5 reprocessing launched and no canonical H5AD or manuscript files modified.**
+
+- **Bamboo diagnostic run:** SLURM array `4988996` (17/18 `COMPLETED|0:0`; task `2` hit transient NFS import blip and completed cleanly as retry `4989125_2`, `COMPLETED|0:0`) under `~/scratch/ECODA_paper/_ecoda_runs/diag_kidney_harmony_screen_ext_20261208_v1/`.
+- **Local mirrored compact outputs:** `data/derived/kidney_harmony_param_screen_ext_20261208/` (`metrics_summary.csv` + 18 × `100,000`-cell `*_display.feather`).
+- **Internal diagnostic PDFs** (`src/notebooks/plot_kidney_harmony_param_screen_ext.py`, visually verified):
+  - `plots/internal_diagnostics/Kidney_KPMP_full_harmony_ext_screen_metrics.pdf`
+  - `plots/internal_diagnostics/Kidney_KPMP_full_harmony_ext_screen_UMAP.pdf`
+- **Key bio-independent conclusions (ranked strictly on batch mixing `iLISI`, `batch_R2`, `max_pc_R2`, `centroid_L2`, `knn15_cross_norm`, guarded by `cLISI_l1`/`cLISI_l3`):**
+  1. **Broad plateau across fixed `lamb ∈ [0.1, 1.0]`:** Once `lamb=auto` is replaced by any fixed `lamb` at `theta=4, sigma=0.1, nclust=100`, all four values (`1.0, 0.5, 0.2, 0.1`) yield virtually identical 50D mixing (`iLISI = 0.1813`, `batch_R2 = 0.0030`, `cLISI_l1 = 0.9917`, `cLISI_l3 = 0.9931`, `0.0%` cells in `>=95%` pure clusters).
+  2. **`theta=2` under-integrates** (terminates at iter 2, `31–33%` cells in `>=95%` pure clusters, `iLISI = 0.137–0.139`); **`theta=6–8` at `nclust=100`** slightly reduce global `batch_R2` (`0.0030 → 0.0026`) and `centroid_L2` (`1.97 → 1.83`) with flat `iLISI` (`0.1808–0.1821`) and a minor `cLISI_l1` dip (`0.9917 → 0.9914`).
+  3. **`sigma=0.05` hurts** (premature stopping at iter 2, `32–40%` pure clusters, `iLISI = 0.129–0.143`); **`nclust=50` hurts** (`iLISI = 0.1589`).
+  4. **`nclust=200` is the only axis that pushes local `iLISI` higher:** `t6_l0.2_nc200` (`iLISI = 0.1913`, `knn15_cross_norm = 0.2665`, `batch_R2 = 0.00284`, `cLISI_l1 = 0.9913`, `cLISI_l3 = 0.9929`; post-hoc `ECODA_Leiden` bio `0.397` / batch `0.374`) and `t4_l0.5_nc200` (`iLISI = 0.1903`, `knn15_cross_norm = 0.2650`, `batch_R2 = 0.00310`, `cLISI_l1 = 0.9913`, `cLISI_l3 = 0.9929`; post-hoc bio `0.381` / batch `0.358`).
+  5. **Diminishing returns beyond `t4_l0.5`:** `t6_l0.2_nc200` gains only `+0.010` iLISI over `t4_l0.5` (`0.1813 → 0.1913`) vs the `+0.146` jump from `default` (`0.0353 → 0.1813`), with a tiny `-0.0002` to `-0.0004` `cLISI` dip and similar post-hoc `ECODA_Leiden` batch/bio ANOSIM (`0.341–0.374` batch / `0.381–0.424` bio).
+

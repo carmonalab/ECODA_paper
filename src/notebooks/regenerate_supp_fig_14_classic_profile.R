@@ -50,6 +50,8 @@ release_statistics <- benchmark_release$statistics
 release_statistics$dataset[release_statistics$dataset == "Gongsharma_cmv_young_males"] <- "GongSharma"
 n_cells_by_ds <- as.list(setNames(release_statistics$n_cells, release_statistics$dataset))
 n_cells_lookup <- unlist(n_cells_by_ds)
+n_samples_by_ds <- as.list(setNames(release_statistics$n_samples, release_statistics$dataset))
+n_samples_lookup <- unlist(n_samples_by_ds)
 
 feather_exec_times <- normalize_exec_keys(benchmark_release_times)
 bundle_exec_times <- purrr::imap_dfr(result_list[["bmark"]], ~ {
@@ -86,6 +88,7 @@ exec_times <- dplyr::bind_rows(
   deduplicate_exec_times()
 exec_times <- benchmark_complete_execution_memory(exec_times, bundle_exec_times)
 exec_times$n_cells <- n_cells_lookup[exec_times$dataset]
+exec_times$n_samples <- n_samples_lookup[exec_times$dataset]
 exec_times <- exec_times[exec_times$dataset %in% names(n_cells_by_ds), ]
 
 exec_times_method_cost <- benchmark_method_execution_costs(exec_times, bundle_exec_times)
@@ -405,23 +408,188 @@ ggplot2::ggsave(
   limitsize = FALSE
 )
 
-supp_fig_14 <- patchwork::wrap_plots(list(supp_fig_14a, supp_fig_14b), nrow = 1) +
-  patchwork::plot_annotation(tag_levels = "A") &
+# Panel A (top row): Number of samples on x-axis (Runtime + Peak RAM)
+sample_x_breaks <- c(30, 50, 100, 200)
+sample_x_offset_log <- 0.14
+sample_x_right_pad_log <- 0.56
+
+sample_time_lines <- fit_log_log_lines(plot_data, "time_secs", x_col = "n_samples")
+sample_time_ends <- sample_time_lines %>%
+  dplyr::group_by(method) %>%
+  dplyr::summarise(
+    max_x = max(n_samples),
+    pred_y = fitted[which.max(n_samples)],
+    .groups = "drop"
+  )
+sample_time_ends_raw <- spread_log_label_y(
+  sample_time_ends %>%
+    dplyr::mutate(
+      log_max_x = log10(max_x),
+      log_pred_y = log10(pred_y)
+    ),
+  min_gap = 0.22,
+  x_offset = sample_x_offset_log
+) %>%
+  dplyr::mutate(
+    endpoint_x = 10^log_max_x,
+    endpoint_y = 10^log_pred_y,
+    label_x = 10^log_label_x,
+    label_y = 10^log_label_y
+  )
+
+supp_fig_15_samples_time <- ggplot2::ggplot(
+  plot_data,
+  ggplot2::aes(x = n_samples, y = time_secs, color = method)
+) +
+  ggplot2::annotation_logticks(sides = "bl", color = "grey80") +
+  ggplot2::geom_point(shape = 4, size = 1, stroke = 1.25, alpha = 0.5) +
+  ggplot2::geom_line(
+    data = sample_time_lines,
+    ggplot2::aes(x = n_samples, y = fitted, color = method),
+    inherit.aes = FALSE,
+    linewidth = 0.7
+  ) +
+  ggplot2::geom_segment(
+    data = sample_time_ends_raw,
+    ggplot2::aes(
+      x = endpoint_x,
+      y = endpoint_y,
+      xend = label_x,
+      yend = label_y
+    ),
+    inherit.aes = FALSE,
+    color = "grey50",
+    linewidth = 0.2
+  ) +
+  ggplot2::geom_text(
+    data = sample_time_ends_raw,
+    ggplot2::aes(
+      x = label_x,
+      y = label_y,
+      label = method,
+      color = method
+    ),
+    hjust = 0,
+    size = 4,
+    show.legend = FALSE
+  ) +
+  ggplot2::labs(x = "Number of samples", y = "Time (s)", tag = "A") +
+  ggplot2::theme_minimal() +
+  ggplot2::scale_x_log10(
+    breaks = sample_x_breaks,
+    labels = as.character(sample_x_breaks),
+    limits = c(
+      min(plot_data$n_samples),
+      max(plot_data$n_samples) * 10^sample_x_right_pad_log
+    )
+  ) +
+  ggplot2::scale_y_log10(
+    breaks = plot_y_breaks,
+    labels = scales::trans_format("log10", scales::math_format(10^.x))
+  ) +
+  ggplot2::theme(legend.position = "none")
+
+sample_ram_lines <- fit_log_log_lines(ram_data, "mem_GB", x_col = "n_samples")
+sample_ram_ends <- sample_ram_lines %>%
+  dplyr::group_by(method) %>%
+  dplyr::summarise(
+    max_x = max(n_samples),
+    pred_y = fitted[which.max(n_samples)],
+    .groups = "drop"
+  )
+sample_ram_ends_raw <- spread_log_label_y_centered(
+  sample_ram_ends %>%
+    dplyr::mutate(
+      log_max_x = log10(max_x),
+      log_pred_y = log10(pred_y)
+    ),
+  min_gap = 0.15,
+  x_offset = sample_x_offset_log
+) %>%
+  dplyr::mutate(
+    endpoint_x = 10^log_max_x,
+    endpoint_y = 10^log_pred_y,
+    label_x = 10^log_label_x,
+    label_y = 10^log_label_y
+  )
+
+supp_fig_15_samples_ram <- ggplot2::ggplot(
+  ram_data,
+  ggplot2::aes(x = n_samples, y = mem_GB, color = method)
+) +
+  ggplot2::annotation_logticks(sides = "bl", color = "grey80") +
+  ggplot2::geom_point(shape = 4, size = 1, stroke = 1.25, alpha = 0.5) +
+  ggplot2::geom_line(
+    data = sample_ram_lines,
+    ggplot2::aes(x = n_samples, y = fitted, color = method),
+    inherit.aes = FALSE,
+    linewidth = 0.7
+  ) +
+  ggplot2::geom_segment(
+    data = sample_ram_ends_raw,
+    ggplot2::aes(
+      x = endpoint_x,
+      y = endpoint_y,
+      xend = label_x,
+      yend = label_y
+    ),
+    inherit.aes = FALSE,
+    color = "grey50",
+    linewidth = 0.2
+  ) +
+  ggplot2::geom_text(
+    data = sample_ram_ends_raw,
+    ggplot2::aes(
+      x = label_x,
+      y = label_y,
+      label = method,
+      color = method
+    ),
+    hjust = 0,
+    size = 4,
+    show.legend = FALSE
+  ) +
+  ggplot2::labs(x = "Number of samples", y = "Peak RAM usage (GB)") +
+  ggplot2::theme_minimal() +
+  ggplot2::scale_x_log10(
+    breaks = sample_x_breaks,
+    labels = as.character(sample_x_breaks),
+    limits = c(
+      min(ram_data$n_samples),
+      max(ram_data$n_samples) * 10^sample_x_right_pad_log
+    )
+  ) +
+  ggplot2::scale_y_log10(
+    breaks = ram_y_breaks,
+    labels = scales::trans_format("log10", scales::math_format(10^.x))
+  ) +
+  ggplot2::theme(legend.position = "none")
+
+supp_fig_15 <- patchwork::wrap_plots(
+  list(
+    supp_fig_15_samples_time,
+    supp_fig_15_samples_ram,
+    supp_fig_14a + ggplot2::labs(tag = "B"),
+    supp_fig_14b
+  ),
+  ncol = 2,
+  nrow = 2
+) &
   ggplot2::theme(plot.tag = ggplot2::element_text(face = "bold"))
 
 ggplot2::ggsave(
-  file.path(path_plots, "Supp_fig_14.pdf"),
-  plot = supp_fig_14,
+  file.path(path_plots, "Supp_fig_15_runtime_and_memory.pdf"),
+  plot = supp_fig_15,
   width = 12,
-  height = 3.5,
+  height = 7.0,
   limitsize = FALSE
 )
 ggplot2::ggsave(
-  file.path(path_plots, "Supp_fig_14.png"),
-  plot = supp_fig_14,
+  file.path(path_plots, "Supp_fig_15_runtime_and_memory.png"),
+  plot = supp_fig_15,
   width = 12,
-  height = 3.5,
+  height = 7.0,
   dpi = 300,
   limitsize = FALSE
 )
-cat("DONE: Regenerated Supp_fig_14A, Supp_fig_14B, Supp_fig_14.pdf, and Supp_fig_14.png.\n")
+cat("DONE: Regenerated Supp_fig_14A, Supp_fig_14B, Supp_fig_15_runtime_and_memory.pdf (two panels: A samples, B cells), and .png.\n")

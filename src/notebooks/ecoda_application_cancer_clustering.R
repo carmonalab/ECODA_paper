@@ -261,21 +261,36 @@ cancer_response_box <- function(meta, pc, title, label) {
   valid <- meta[!is.na(meta$Response), , drop = FALSE]
   comparisons <- if (nlevels(meta$Response) > 2) list(c("High", "Medium"), c("High", "Low"), c("Medium", "Low")) else list(c("High", "Low"))
   if (grepl("Zhang", title)) comparisons <- list(c("High", "Medium"))
-  significant <- Filter(function(pair) {
+  sig_tests <- lapply(comparisons, function(pair) {
     a <- valid[[pc]][valid$Response == pair[1]]
     b <- valid[[pc]][valid$Response == pair[2]]
-    length(a) > 0 && length(b) > 0 && isTRUE(suppressWarnings(stats::wilcox.test(a, b, exact = FALSE)$p.value <= 0.05))
-  }, comparisons)
+    if (length(a) == 0 || length(b) == 0) return(NULL)
+    pval <- suppressWarnings(stats::wilcox.test(a, b)$p.value)
+    if (!isTRUE(is.finite(pval) && pval <= 0.05)) return(NULL)
+    list(pair = pair, p = pval, label = paste0("p = ", format(signif(pval, 2), scientific = FALSE, trim = TRUE)))
+  })
+  sig_tests <- Filter(Negate(is.null), sig_tests)
   p <- ggplot2::ggplot(valid, ggplot2::aes(x = Response, y = .data[[pc]], fill = Response)) +
     ggplot2::geom_boxplot(width = 0.38, outlier.shape = NA, alpha = 0.7) +
     ggplot2::geom_point(position = ggplot2::position_jitter(width = 0.15, height = 0, seed = 42), size = 1, alpha = 0.85) +
     ggplot2::scale_fill_manual(values = cancer_response_colors) +
-    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.08, 0.22)), labels = function(x) format(x, digits = 2)) +
+    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.08, 0.28)), labels = function(x) format(x, digits = 2)) +
     ggplot2::theme_classic() + ggplot2::labs(title = paste(title, "-", pc), x = label, y = pc) +
     ggplot2::theme(legend.position = "none", plot.title = ggplot2::element_text(size = 10, face = "bold"),
       axis.text = ggplot2::element_text(size = 8.5), axis.title = ggplot2::element_text(size = 9.5))
-  if (length(significant)) p <- p + ggpubr::stat_compare_means(comparisons = significant,
-    method = "wilcox.test", label = "p.signif", hide.ns = TRUE)
+  if (length(sig_tests)) {
+    yr <- range(valid[[pc]], na.rm = TRUE)
+    yspan <- if (diff(yr) > 0) diff(yr) else 1
+    y_pos <- yr[2] + yspan * (0.08 + 0.14 * (seq_along(sig_tests) - 1))
+    p <- p + ggsignif::geom_signif(
+      comparisons = lapply(sig_tests, `[[`, "pair"),
+      annotations = vapply(sig_tests, `[[`, character(1), "label"),
+      y_position = y_pos,
+      tip_length = 0.02,
+      textsize = 2.8,
+      vjust = -0.3
+    )
+  }
   p
 }
 
@@ -365,11 +380,11 @@ cancer_save_pdf <- function(plot, path, width, height) {
   path
 }
 
-cancer_plot_all <- function(analysis, output_dir) {
-  packages <- c("ggplot2", "ggrepel", "ggpubr", "patchwork", "pheatmap", "gtable")
+cancer_plot_all <- function(analysis, output_dir, canonical_plots_dir = NULL) {
+  packages <- c("ggplot2", "ggrepel", "ggsignif", "patchwork", "pheatmap", "gtable")
   for (package in packages) if (!requireNamespace(package, quietly = TRUE)) stop("Missing installed package: ", package)
   if (!dir.exists(output_dir) && !dir.create(output_dir, recursive = TRUE)) stop("Cannot create output directory")
-  titles <- c(Yan = "Yan TNBC", Zhang = "Zhang TNBC", Bassez = "Bassez BC")
+  titles <- c(Yan = "Yan", Zhang = "Zhang", Bassez = "Bassez")
   response_labels <- c(Yan = "Chemo resp.", Zhang = "ICB resp.", Bassez = "ICB resp.")
   biplots <- boxes <- list()
   for (cohort in names(titles)) {
@@ -377,14 +392,14 @@ cancer_plot_all <- function(analysis, output_dir) {
     for (pc in c("PC1", "PC2")) boxes[[paste(cohort, pc)]] <- cancer_response_box(analysis$metadata[[cohort]], pc, titles[[cohort]], response_labels[[cohort]])
   }
   row1 <- patchwork::wrap_plots(biplots, ncol = 3)
-  row2 <- patchwork::wrap_plots(boxes, ncol = 6)
   bars <- lapply(c("PC1", "PC2"), function(pc) cancer_consensus_plot(analysis$consensus[[pc]], pc))
-  row3 <- patchwork::wrap_plots(bars, ncol = 2)
+  row2 <- patchwork::wrap_plots(bars, ncol = 2)
+  row3 <- patchwork::wrap_plots(boxes, ncol = 6)
   composite <- patchwork::wrap_plots(
     patchwork::wrap_elements(row1) + ggplot2::labs(tag = "A"),
     patchwork::wrap_elements(row2) + ggplot2::labs(tag = "B"),
     patchwork::wrap_elements(row3) + ggplot2::labs(tag = "C"),
-    ncol = 1, heights = c(1, 0.95, 1.8))
+    ncol = 1, heights = c(1, 1.8, 0.95))
   files <- c(breast_composite = cancer_save_pdf(composite,
     file.path(output_dir, "breast_cross_cohort_pca_and_stratification.pdf"), 12, 14))
   heatmaps <- clusters <- centered <- list()
@@ -405,6 +420,25 @@ cancer_plot_all <- function(analysis, output_dir) {
   correlation <- cancer_correlation(analysis$pca)
   files["correlation"] <- cancer_save_pdf(correlation$plot,
     file.path(output_dir, "cross_cohort_all_datasets_pc1_pc2_clustered_correlation_matrix_heatmap.pdf"), 6, 5)
+  if (is.null(canonical_plots_dir)) {
+    candidate_root <- dirname(dirname(normalizePath(output_dir, mustWork = FALSE)))
+    if (basename(candidate_root) == "plots") canonical_plots_dir <- candidate_root
+  }
+  if (!is.null(canonical_plots_dir)) {
+    if (!dir.exists(canonical_plots_dir)) dir.create(canonical_plots_dir, recursive = TRUE)
+    canonical_map <- c(
+      Figure_6.pdf = files[["breast_composite"]],
+      Figure_7.pdf = files[["bassez_heatmap"]],
+      Supp_fig_32_cancer_Yan_Zhang_heatmaps.pdf = files[["appendix_heatmaps"]],
+      Supp_fig_33_cancer_cross_cohort_PC_correlation.pdf = files[["correlation"]],
+      Supp_fig_34_cancer_Pelka_CRC_heatmap.pdf = files[["pelka_heatmap"]]
+    )
+    for (dest_name in names(canonical_map)) {
+      dest_path <- file.path(canonical_plots_dir, dest_name)
+      ok <- file.copy(canonical_map[[dest_name]], dest_path, overwrite = TRUE)
+      if (!isTRUE(ok)) stop("Failed to write canonical plot: ", dest_path)
+    }
+  }
   list(plots = list(breast_composite = composite, biplots = biplots, boxplots = boxes,
       consensus = bars, heatmaps = heatmaps, appendix_heatmaps = appendix, correlation = correlation$plot),
     files = files, correlation = correlation[names(correlation) != "plot"], clusters = clusters,
