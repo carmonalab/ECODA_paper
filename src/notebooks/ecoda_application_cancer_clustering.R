@@ -261,15 +261,18 @@ cancer_response_box <- function(meta, pc, title, label) {
   valid <- meta[!is.na(meta$Response), , drop = FALSE]
   comparisons <- if (nlevels(meta$Response) > 2) list(c("High", "Medium"), c("High", "Low"), c("Medium", "Low")) else list(c("High", "Low"))
   if (grepl("Zhang", title)) comparisons <- list(c("High", "Medium"))
-  sig_tests <- lapply(comparisons, function(pair) {
+  sig_pairs <- list()
+  sig_labels <- character()
+  for (pair in comparisons) {
     a <- valid[[pc]][valid$Response == pair[1]]
     b <- valid[[pc]][valid$Response == pair[2]]
-    if (length(a) == 0 || length(b) == 0) return(NULL)
+    if (!length(a) || !length(b)) next
     pval <- suppressWarnings(stats::wilcox.test(a, b)$p.value)
-    if (!isTRUE(is.finite(pval) && pval <= 0.05)) return(NULL)
-    list(pair = pair, p = pval, label = paste0("p = ", format(signif(pval, 2), scientific = FALSE, trim = TRUE)))
-  })
-  sig_tests <- Filter(Negate(is.null), sig_tests)
+    if (isTRUE(is.finite(pval) && pval <= 0.05)) {
+      sig_pairs[[length(sig_pairs) + 1L]] <- pair
+      sig_labels <- c(sig_labels, paste0("p = ", format(signif(pval, 2), scientific = FALSE, trim = TRUE)))
+    }
+  }
   p <- ggplot2::ggplot(valid, ggplot2::aes(x = Response, y = .data[[pc]], fill = Response)) +
     ggplot2::geom_boxplot(width = 0.38, outlier.shape = NA, alpha = 0.7) +
     ggplot2::geom_point(position = ggplot2::position_jitter(width = 0.15, height = 0, seed = 42), size = 1, alpha = 0.85) +
@@ -278,13 +281,13 @@ cancer_response_box <- function(meta, pc, title, label) {
     ggplot2::theme_classic() + ggplot2::labs(title = paste(title, "-", pc), x = label, y = pc) +
     ggplot2::theme(legend.position = "none", plot.title = ggplot2::element_text(size = 10, face = "bold"),
       axis.text = ggplot2::element_text(size = 8.5), axis.title = ggplot2::element_text(size = 9.5))
-  if (length(sig_tests)) {
+  if (length(sig_pairs)) {
     yr <- range(valid[[pc]], na.rm = TRUE)
     yspan <- if (diff(yr) > 0) diff(yr) else 1
-    y_pos <- yr[2] + yspan * (0.08 + 0.14 * (seq_along(sig_tests) - 1))
+    y_pos <- yr[2] + yspan * (0.08 + 0.14 * (seq_along(sig_pairs) - 1))
     p <- p + ggsignif::geom_signif(
-      comparisons = lapply(sig_tests, `[[`, "pair"),
-      annotations = vapply(sig_tests, `[[`, character(1), "label"),
+      comparisons = sig_pairs,
+      annotations = sig_labels,
       y_position = y_pos,
       tip_length = 0.02,
       textsize = 2.8,
@@ -420,10 +423,6 @@ cancer_plot_all <- function(analysis, output_dir, canonical_plots_dir = NULL) {
   correlation <- cancer_correlation(analysis$pca)
   files["correlation"] <- cancer_save_pdf(correlation$plot,
     file.path(output_dir, "cross_cohort_all_datasets_pc1_pc2_clustered_correlation_matrix_heatmap.pdf"), 6, 5)
-  if (is.null(canonical_plots_dir)) {
-    candidate_root <- dirname(dirname(normalizePath(output_dir, mustWork = FALSE)))
-    if (basename(candidate_root) == "plots") canonical_plots_dir <- candidate_root
-  }
   if (!is.null(canonical_plots_dir)) {
     if (!dir.exists(canonical_plots_dir)) dir.create(canonical_plots_dir, recursive = TRUE)
     canonical_map <- c(
@@ -433,11 +432,8 @@ cancer_plot_all <- function(analysis, output_dir, canonical_plots_dir = NULL) {
       Supp_fig_33_cancer_cross_cohort_PC_correlation.pdf = files[["correlation"]],
       Supp_fig_34_cancer_Pelka_CRC_heatmap.pdf = files[["pelka_heatmap"]]
     )
-    for (dest_name in names(canonical_map)) {
-      dest_path <- file.path(canonical_plots_dir, dest_name)
-      ok <- file.copy(canonical_map[[dest_name]], dest_path, overwrite = TRUE)
-      if (!isTRUE(ok)) stop("Failed to write canonical plot: ", dest_path)
-    }
+    dest_paths <- file.path(canonical_plots_dir, names(canonical_map))
+    stopifnot(all(file.copy(unname(canonical_map), dest_paths, overwrite = TRUE)))
   }
   list(plots = list(breast_composite = composite, biplots = biplots, boxplots = boxes,
       consensus = bars, heatmaps = heatmaps, appendix_heatmaps = appendix, correlation = correlation$plot),

@@ -64,8 +64,8 @@ They never enter CLR, feature selection, PCA orientation or clustering.
 These are study-specific endpoints, not identical clinical measures. Samples
 with missing response remain in unsupervised analyses and are omitted only
 from response comparisons. Boxplots retain the source's pairwise Wilcoxon
-comparisons: asymptotic screening at p <= 0.05, then ggpubr's default Wilcoxon
-labeling for those comparisons. Point jitter is horizontal and seeded for
+comparisons: two-sided `stats::wilcox.test` screening at p <= 0.05, labeled
+with `ggsignif::geom_signif`. Point jitter is horizontal and seeded for
 reproducible display. Correlation-heatmap stars
 are unadjusted two-sided Pearson tests across cell-type loadings, **not patient
 scores**; no multiple-testing correction or confirmatory claim is added.
@@ -187,12 +187,16 @@ knitr::kable(subset(application$audit$cell_types, reason != "retained"), row.nam
 
 # Figures
 
-The plotting call writes seven standalone PDFs with checksum sidecars. For
-interactive figure iteration, rerun only the affected plotting function in
-the same R session. The notebook never reruns upstream processing.
+The plotting call writes seven standalone PDFs with checksum sidecars into
+`plot_dir` and publishes the five canonical manuscript PDFs (`Figure_6.pdf`,
+`Figure_7.pdf`, `Supp_fig_32..34*.pdf`) into `plots/`. For interactive figure
+iteration, rerun only the affected plotting function in the same R session.
+The notebook never reruns upstream processing.
 
 ```{r make-application-figures, message=FALSE, warning=TRUE, results='hide'}
-application_figures <- cancer_plot_all(application, plot_dir)
+application_figures <- cancer_plot_all(
+  application, plot_dir, canonical_plots_dir = file.path(project_root, "plots")
+)
 ```
 
 ## Breast cancer PCA, stratification and shared axes

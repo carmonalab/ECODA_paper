@@ -2253,18 +2253,13 @@ p1 <- df_benchmark_anosim %>%
         legend.position = "none")
 print(p1)
 
-p2 <- df_benchmark_anosim %>%
-  ggplot(aes(x = method, y = value)) +
-  stat_summary(fun.data = "mean_se", geom = "errorbar", width = 0.2) +
-  stat_summary(fun = mean, geom = "bar", fill = "white", color = "black") +
-  geom_point(aes(shape = dataset, color = dataset), size = pointsize) + # Color added for legend consistency
-  scale_shape_manual(values=1:length(unique((df_benchmark_sub$dataset)))) +
-  geom_line(aes(group=dataset, linetype=dataset, color = dataset), alpha = 1) +
-  # ylim(c(-0.1, 1)) +
-  labs(x = "Variance explained (%)", y = "Separation score (ANOSIM)") +
-  theme_classic2() +
-  theme(axis.text.x = element_text(angle = 65, vjust = 1, hjust = 1),
-        legend.position = "none")
+p2 <- plot_benchmark_raw_metric(
+  df_benchmark_sub, "anosim_score",
+  method_order = levels(df_benchmark_sub$method),
+  x_label = "Variance explained (%)"
+) +
+  labs(y = "Separation score (ANOSIM)") +
+  theme(legend.position = "none")
 print(p2)
 
 
@@ -2292,34 +2287,22 @@ ggsave(file.path(path_plots, "Figure_4_AB_featureselectionHVC_barplot_anosim.pdf
 The four raw metric panels complement Figure 4AB's explicit ANOSIM diagnostic.
 
 ```{r fig.height=3.5, fig.width=8}
-p3 <- df_benchmark_sub %>%
-  filter(score == "mod_knn3_score") %>%
-  ggplot(aes(x = method, y = value)) +
-  stat_summary(fun.data = "mean_se", geom = "errorbar", width = 0.2) +
-  stat_summary(fun = mean, geom = "bar", fill = "white", color = "black") +
-  geom_point(aes(shape = dataset, color = dataset), size = pointsize) + # Color added for legend consistency
-  scale_shape_manual(values=1:length(unique((df_benchmark_sub$dataset)))) +
-  geom_line(aes(group=dataset, linetype=dataset, color = dataset), alpha = 1) +
-  # ylim(c(-0.1, 1)) +
-  labs(x = "Variance explained (%)", y = "Separation score (Modularity (knn3))") +
-  theme_classic2() +
-  theme(axis.text.x = element_text(angle = 65, vjust = 1, hjust = 1),
-        legend.position = "none")
+p3 <- plot_benchmark_raw_metric(
+  df_benchmark_sub, "mod_knn3_score",
+  method_order = levels(df_benchmark_sub$method),
+  x_label = "Variance explained (%)"
+) +
+  labs(y = "Separation score (Modularity (knn3))") +
+  theme(legend.position = "none")
 print(p3)
 
-p4 <- df_benchmark_sub %>%
-  filter(score == "cluster_score") %>%
-  ggplot(aes(x = method, y = value)) +
-  stat_summary(fun.data = "mean_se", geom = "errorbar", width = 0.2) +
-  stat_summary(fun = mean, geom = "bar", fill = "white", color = "black") +
-  geom_point(aes(shape = dataset, color = dataset), size = pointsize) + # Color added for legend consistency
-  scale_shape_manual(values=1:length(unique((df_benchmark_sub$dataset)))) +
-  geom_line(aes(group=dataset, linetype=dataset, color = dataset), alpha = 1) +
-  # ylim(c(-0.1, 1)) +
-  labs(x = "Variance explained (%)", y = "Separation score (ARI)") +
-  theme_classic2() +
-  theme(axis.text.x = element_text(angle = 65, vjust = 1, hjust = 1),
-        legend.position = "none")
+p4 <- plot_benchmark_raw_metric(
+  df_benchmark_sub, "cluster_score",
+  method_order = levels(df_benchmark_sub$method),
+  x_label = "Variance explained (%)"
+) +
+  labs(y = "Separation score (ARI)") +
+  theme(legend.position = "none")
 print(p4)
 
 
@@ -2360,44 +2343,10 @@ ggsave(file.path(path_plots, "Supp_fig_25_HVC_mod_ari_sil_lisi.pdf"),
 #### Figure 4 CE: Adams
 
 ```{r fig.height=3, fig.width=7}
-ds <- "Adams"
-
-feat_mat_recalc <- result_list$bmark[[ds]]$ECODA_authors_HR_top_varexp0$feat_mat
-feat_mat <- result_list$bmark[[ds]]$ECODA_authors_HR$feat_mat[, colnames(feat_mat_recalc)]
-
-labels <- result_list$bmark[[ds]]$ECODA_authors_HR$labels
-df_logr <- feat_mat_recalc[, 1, drop = FALSE] * 2
-
-df_logr$Groups <- labels
-
-p1 <- plot_pca(
-  feat_mat = feat_mat,
-  labels = labels,
-  cluster_score = FALSE,mod_score = FALSE, anosim_score = FALSE,
-  coord_equal = TRUE,
-  title = "Adams",
-  n_ct_show = 4, invisible = "quali", repel = TRUE, pointsize = 2
-)
-
-p2 <- ggplot(df_logr, aes(x = Groups, y = !!sym(colnames(df_logr)[1]), fill = Groups)) +
-  geom_boxplot(outlier.shape = NA, alpha = 0.7) +  # Standard boxplot
-  geom_jitter(width = 0.2, size = 1, alpha = 0.5) + # Optional: adds points to see distribution
-  theme_classic() +
-  # theme_cleveland() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1)) + # Rotate labels if group names are long
-  labs(
-    x = NULL,
-    y = paste0(
-      "Log ratio\n",
-      colnames(feat_mat_recalc)[1], " / ", colnames(feat_mat_recalc)[2]
-    )
-  ) &
-  NoLegend()
-
-
-figure_4_c <- p1
-figure_4_e <- p2
-wrap_plots(list(p1, p2)) +
+adams_panels <- build_pca_and_boxplot(result_list, "Adams")
+figure_4_c <- adams_panels$pca
+figure_4_e <- adams_panels$box
+wrap_plots(list(figure_4_c, figure_4_e)) +
   plot_layout(nrow = 1, widths = c(2.5, 1))
 ggsave(file.path(path_plots, "Figure_4_CE_featureselectionHVC_PCA_adams.pdf"),
        width = 7,
@@ -2407,42 +2356,10 @@ ggsave(file.path(path_plots, "Figure_4_CE_featureselectionHVC_PCA_adams.pdf"),
 #### Figure 4 DF: Kfoury
 
 ```{r fig.height=3, fig.width=7}
-ds <- "Kfoury"
-
-feat_mat_recalc <- result_list$bmark[[ds]]$ECODA_authors_HR_top_varexp0$feat_mat
-feat_mat <- result_list$bmark[[ds]]$ECODA_authors_HR$feat_mat[, colnames(feat_mat_recalc)]
-
-labels <- result_list$bmark[[ds]]$ECODA_authors_HR$labels
-df_logr <- feat_mat_recalc[, 1, drop = FALSE] * 2
-df_logr$Groups <- labels
-
-p1 <- plot_pca(
-  feat_mat = feat_mat,
-  labels = labels,
-  cluster_score = FALSE,mod_score = FALSE, anosim_score = FALSE,
-  coord_equal = TRUE,
-  title = "Kfoury",
-  n_ct_show = 4, invisible = "quali", repel = TRUE, pointsize = 2
-)
-
-p2 <- ggplot(df_logr, aes(x = Groups, y = !!sym(colnames(df_logr)[1]), fill = Groups)) +
-  geom_boxplot(outlier.shape = NA, alpha = 0.7) +  # Standard boxplot
-  geom_jitter(width = 0.2, size = 1, alpha = 0.5) + # Optional: adds points to see distribution
-  theme_classic() +
-  # theme_cleveland() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1)) + # Rotate labels if group names are long
-  labs(
-    x = NULL,
-    y = paste0(
-      "Log ratio\n",
-      colnames(feat_mat_recalc)[1], " / ", colnames(feat_mat_recalc)[2]
-    )
-  ) &
-  NoLegend()
-
-figure_4_d <- p1
-figure_4_f <- p2
-wrap_plots(list(p1, p2)) +
+kfoury_panels <- build_pca_and_boxplot(result_list, "Kfoury")
+figure_4_d <- kfoury_panels$pca
+figure_4_f <- kfoury_panels$box
+wrap_plots(list(figure_4_d, figure_4_f)) +
   plot_layout(nrow = 1, widths = c(2.5, 1))
 ggsave(file.path(path_plots, "Figure_4_DF_featureselectionHVC_PCA_kfoury.pdf"),
        width = 7,
@@ -2781,83 +2698,15 @@ plot_data <- exec_times_method_cost %>%
                          "QOT_hvg2000" = "QOT",
                          "PILOT-GM-VAE_hvg2000" = "PILOT-GM-VAE"))
 
-regression_lines <- fit_log_log_lines(plot_data, "time_secs")
-line_ends <- regression_lines %>%
-  group_by(method) %>%
-  dplyr::summarise(
-    max_x = max(n_cells),
-    pred_y = fitted[which.max(n_cells)],
-    .groups = "drop"
-  )
-line_ends_log <- spread_log_label_y(
-  line_ends %>%
-    mutate(
-      log_max_x = log10(max_x),
-      log_pred_y = log10(pred_y)
-    ),
-  min_gap = 0.22
-)
-line_ends_raw <- line_ends_log %>%
-  mutate(
-    endpoint_x = 10^log_max_x,
-    endpoint_y = 10^log_pred_y,
-    label_x = 10^log_label_x,
-    label_y = 10^log_label_y
-  )
 plot_x_breaks <- c(1e5, 3e5, 1e6)
 plot_y_breaks <- c(1, 10, 100, 1000, 10000)
 
-supp_fig_14a <- ggplot(
-  plot_data,
-  aes(x = n_cells, y = time_secs, color = method)
-) +
-  annotation_logticks(sides = "bl", color = "grey80") +
-  geom_point(shape = 4, size = 1, stroke = 1.25, alpha = 0.5) +
-  geom_line(
-    data = regression_lines,
-    aes(x = n_cells, y = fitted, color = method),
-    inherit.aes = FALSE,
-    linewidth = 0.7
-  ) +
-  geom_segment(
-    data = line_ends_raw,
-    aes(
-      x = endpoint_x,
-      y = endpoint_y,
-      xend = label_x,
-      yend = label_y
-    ),
-    inherit.aes = FALSE,
-    color = "grey50",
-    linewidth = 0.2
-  ) +
-  geom_text(
-    data = line_ends_raw,
-    aes(
-      x = label_x,
-      y = label_y,
-      label = method,
-      color = method
-    ),
-    hjust = 0,
-    size = 4,
-    show.legend = FALSE
-  ) +
-  labs(x = "Number of cells", y = "Time (s)") +
-  theme_minimal() +
-  scale_x_log10(
-    breaks = plot_x_breaks,
-    labels = function(x) sapply(x, scientific_A_10n),
-    limits = c(
-      min(plot_data$n_cells),
-      max(plot_data$n_cells) * 10^0.65
-    )
-  ) +
-  scale_y_log10(
-    breaks = plot_y_breaks,
-    labels = trans_format("log10", math_format(10^.x))
-  ) +
-  theme(legend.position = "none")
+supp_fig_14a <- plot_cost_scaling(
+  plot_data, "n_cells", "time_secs",
+  x_label = "Number of cells", y_label = "Time (s)",
+  x_breaks = plot_x_breaks, y_breaks = plot_y_breaks,
+  spread_fn = spread_log_label_y, min_gap = 0.22
+)
 
 print(supp_fig_14a)
 ggsave(file.path(path_plots, "Supp_fig_14A_benchmark_exec_times.pdf"),
@@ -2874,204 +2723,37 @@ ggsave(file.path(path_plots, "Supp_fig_14A_benchmark_exec_times.pdf"),
 ram_data <- plot_data %>%
   filter(!is.na(mem_GB))
 
-ram_regression_lines <- fit_log_log_lines(ram_data, "mem_GB")
-ram_line_ends <- ram_regression_lines %>%
-  group_by(method) %>%
-  dplyr::summarise(
-    max_x = max(n_cells),
-    pred_y = fitted[which.max(n_cells)],
-    .groups = "drop"
-  )
-ram_line_ends_log <- spread_log_label_y_centered(
-  ram_line_ends %>%
-    mutate(
-      log_max_x = log10(max_x),
-      log_pred_y = log10(pred_y)
-    ),
-  min_gap = 0.15
-)
-ram_line_ends_raw <- ram_line_ends_log %>%
-  mutate(
-    endpoint_x = 10^log_max_x,
-    endpoint_y = 10^log_pred_y,
-    label_x = 10^log_label_x,
-    label_y = 10^log_label_y
-  )
-ram_x_breaks <- c(1e5, 3e5, 1e6)
 ram_y_breaks <- c(1, 10, 100)
-
-supp_fig_14b <- ggplot(
-  ram_data,
-  aes(x = n_cells, y = mem_GB, color = method)
-) +
-  annotation_logticks(sides = "bl", color = "grey80") +
-  geom_point(shape = 4, size = 1, stroke = 1.25, alpha = 0.5) +
-  geom_line(
-    data = ram_regression_lines,
-    aes(x = n_cells, y = fitted, color = method),
-    inherit.aes = FALSE,
-    linewidth = 0.7
-  ) +
-  geom_segment(
-    data = ram_line_ends_raw,
-    aes(
-      x = endpoint_x,
-      y = endpoint_y,
-      xend = label_x,
-      yend = label_y
-    ),
-    inherit.aes = FALSE,
-    color = "grey50",
-    linewidth = 0.2
-  ) +
-  geom_text(
-    data = ram_line_ends_raw,
-    aes(
-      x = label_x,
-      y = label_y,
-      label = method,
-      color = method
-    ),
-    hjust = 0,
-    size = 4,
-    show.legend = FALSE
-  ) +
-  labs(x = "Number of cells", y = "Peak RAM usage (GB)") +
-  theme_minimal() +
-  scale_x_log10(
-    breaks = ram_x_breaks,
-    labels = function(x) sapply(x, scientific_A_10n),
-    limits = c(
-      min(ram_data$n_cells),
-      max(ram_data$n_cells) * 10^0.65
-    )
-  ) +
-  scale_y_log10(
-    breaks = ram_y_breaks,
-    labels = trans_format("log10", math_format(10^.x))
-  ) +
-  theme(legend.position = "none")
+supp_fig_14b <- plot_cost_scaling(
+  ram_data, "n_cells", "mem_GB",
+  x_label = "Number of cells", y_label = "Peak RAM usage (GB)",
+  x_breaks = plot_x_breaks, y_breaks = ram_y_breaks,
+  spread_fn = spread_log_label_y_centered, min_gap = 0.15
+)
 
 ggsave(file.path(path_plots, "Supp_fig_14B_benchmark_mem_GB.pdf"),
        plot = supp_fig_14b,
        width = 6.0,
        height = 3.5, limitsize = FALSE)
 print(supp_fig_14b)
+
 sample_x_breaks <- c(30, 50, 100, 200)
-sample_x_offset_log <- 0.14
-sample_x_right_pad_log <- 0.56
-
-sample_time_lines <- fit_log_log_lines(plot_data, "time_secs", x_col = "n_samples")
-sample_time_ends_raw <- sample_time_lines %>%
-  group_by(method) %>%
-  dplyr::summarise(
-    max_x = max(n_samples),
-    pred_y = fitted[which.max(n_samples)],
-    .groups = "drop"
-  ) %>%
-  mutate(log_max_x = log10(max_x), log_pred_y = log10(pred_y)) %>%
-  spread_log_label_y(min_gap = 0.22, x_offset = sample_x_offset_log) %>%
-  mutate(
-    endpoint_x = 10^log_max_x,
-    endpoint_y = 10^log_pred_y,
-    label_x = 10^log_label_x,
-    label_y = 10^log_label_y
-  )
-
-supp_fig_15_samples_time <- ggplot(
-  plot_data,
-  aes(x = n_samples, y = time_secs, color = method)
-) +
-  annotation_logticks(sides = "bl", color = "grey80") +
-  geom_point(shape = 4, size = 1, stroke = 1.25, alpha = 0.5) +
-  geom_line(
-    data = sample_time_lines,
-    aes(x = n_samples, y = fitted, color = method),
-    inherit.aes = FALSE,
-    linewidth = 0.7
-  ) +
-  geom_segment(
-    data = sample_time_ends_raw,
-    aes(x = endpoint_x, y = endpoint_y, xend = label_x, yend = label_y),
-    inherit.aes = FALSE,
-    color = "grey50",
-    linewidth = 0.2
-  ) +
-  geom_text(
-    data = sample_time_ends_raw,
-    aes(x = label_x, y = label_y, label = method, color = method),
-    hjust = 0,
-    size = 4,
-    show.legend = FALSE
-  ) +
-  labs(x = "Number of samples", y = "Time (s)", tag = "A") +
-  theme_minimal() +
-  scale_x_log10(
-    breaks = sample_x_breaks,
-    labels = as.character(sample_x_breaks),
-    limits = c(min(plot_data$n_samples), max(plot_data$n_samples) * 10^sample_x_right_pad_log)
-  ) +
-  scale_y_log10(
-    breaks = plot_y_breaks,
-    labels = trans_format("log10", math_format(10^.x))
-  ) +
-  theme(legend.position = "none")
-
-sample_ram_lines <- fit_log_log_lines(ram_data, "mem_GB", x_col = "n_samples")
-sample_ram_ends_raw <- sample_ram_lines %>%
-  group_by(method) %>%
-  dplyr::summarise(
-    max_x = max(n_samples),
-    pred_y = fitted[which.max(n_samples)],
-    .groups = "drop"
-  ) %>%
-  mutate(log_max_x = log10(max_x), log_pred_y = log10(pred_y)) %>%
-  spread_log_label_y_centered(min_gap = 0.15, x_offset = sample_x_offset_log) %>%
-  mutate(
-    endpoint_x = 10^log_max_x,
-    endpoint_y = 10^log_pred_y,
-    label_x = 10^log_label_x,
-    label_y = 10^log_label_y
-  )
-
-supp_fig_15_samples_ram <- ggplot(
-  ram_data,
-  aes(x = n_samples, y = mem_GB, color = method)
-) +
-  annotation_logticks(sides = "bl", color = "grey80") +
-  geom_point(shape = 4, size = 1, stroke = 1.25, alpha = 0.5) +
-  geom_line(
-    data = sample_ram_lines,
-    aes(x = n_samples, y = fitted, color = method),
-    inherit.aes = FALSE,
-    linewidth = 0.7
-  ) +
-  geom_segment(
-    data = sample_ram_ends_raw,
-    aes(x = endpoint_x, y = endpoint_y, xend = label_x, yend = label_y),
-    inherit.aes = FALSE,
-    color = "grey50",
-    linewidth = 0.2
-  ) +
-  geom_text(
-    data = sample_ram_ends_raw,
-    aes(x = label_x, y = label_y, label = method, color = method),
-    hjust = 0,
-    size = 4,
-    show.legend = FALSE
-  ) +
-  labs(x = "Number of samples", y = "Peak RAM usage (GB)") +
-  theme_minimal() +
-  scale_x_log10(
-    breaks = sample_x_breaks,
-    labels = as.character(sample_x_breaks),
-    limits = c(min(ram_data$n_samples), max(ram_data$n_samples) * 10^sample_x_right_pad_log)
-  ) +
-  scale_y_log10(
-    breaks = ram_y_breaks,
-    labels = trans_format("log10", math_format(10^.x))
-  ) +
-  theme(legend.position = "none")
+supp_fig_15_samples_time <- plot_cost_scaling(
+  plot_data, "n_samples", "time_secs",
+  x_label = "Number of samples", y_label = "Time (s)",
+  x_breaks = sample_x_breaks, x_labels = as.character(sample_x_breaks),
+  y_breaks = plot_y_breaks,
+  spread_fn = spread_log_label_y, min_gap = 0.22,
+  x_offset = 0.14, x_right_pad_log = 0.56, tag = "A"
+)
+supp_fig_15_samples_ram <- plot_cost_scaling(
+  ram_data, "n_samples", "mem_GB",
+  x_label = "Number of samples", y_label = "Peak RAM usage (GB)",
+  x_breaks = sample_x_breaks, x_labels = as.character(sample_x_breaks),
+  y_breaks = ram_y_breaks,
+  spread_fn = spread_log_label_y_centered, min_gap = 0.15,
+  x_offset = 0.14, x_right_pad_log = 0.56
+)
 
 supp_fig_15 <- wrap_plots(
   list(
@@ -3086,6 +2768,8 @@ supp_fig_15 <- wrap_plots(
   theme(plot.tag = element_text(face = "bold"))
 ggsave(file.path(path_plots, "Supp_fig_15_runtime_and_memory.pdf"), plot = supp_fig_15,
        width = 12, height = 7.0, limitsize = FALSE)
+ggsave(file.path(path_plots, "Supp_fig_15_runtime_and_memory.png"), plot = supp_fig_15,
+       width = 12, height = 7.0, dpi = 300, limitsize = FALSE)
 ```
 
 # ---------------------------------------------------------------
@@ -3171,10 +2855,7 @@ plot_list <- list()
 for (m in names(methods)) {
   dist_mat <- result_list[["bmark"]][[ds]][[m]][["dist_mat"]]
   raw_labels <- result_list[["bmark"]][[ds]][[m]][["labels"]]
-  mapped <- ifelse(
-    as.character(raw_labels) == "E", "Response",
-    ifelse(as.character(raw_labels) == "NE", "No response", NA_character_)
-  )
+  mapped <- unname(c(E = "Response", NE = "No response")[as.character(raw_labels)])
   if (anyNA(mapped)) stop("Unexpected Bassez therapy outcome label")
   labels <- setNames(factor(mapped, levels = c("Response", "No response")), names(raw_labels))
 
@@ -3317,7 +2998,6 @@ build_funky_heatmap(
   overall_legend_title = "Overall",
   overall_legend_labels = c(".         Worst", rep("", 9), "Best       .")
 )
-```
 ```
 
 ## Difference between Pseudobulk_hvg2000 and Pseudobulk_CT_HR
@@ -3833,7 +3513,7 @@ missing metrics are rejected rather than relabeled.
 ## Plot results
 
 ```{r}
-df_normalization <- benchmark_transformation_scores(benchmark_release, names(datasets)) %>%
+df_normalization <- benchmark_transformation_scores_cached(benchmark_release, names(datasets)) %>%
   mutate(
     trans_method = recode(
       method,
@@ -3879,13 +3559,15 @@ p1 <- df_normalization %>%
   stat_compare_means(
     ref.group = "CLR",
     method = "wilcox.test",
+    method.args = list(exact = FALSE),
     paired = TRUE,
     hide.ns = TRUE,
-    # angle = 25,
-    # aes(label = sprintf("%5.2f", as.numeric(..p.format..))),
+    label.y = 0.96,
     aes(label = after_stat(p.signif)),
     size = 3
   ) +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.14))) +
+  coord_cartesian(ylim = c(-0.06, 1.05)) +
   labs(x = "", y = "Separation score (ANOSIM)") +
   theme_classic2() +
   theme(axis.text.x = element_text(angle = 65, vjust = 1, hjust = 1))
@@ -4104,7 +3786,7 @@ ggplot(df_normalization_anosim, aes(x = trans_method, y = value)) +
 ## Plot results
 
 ```{r}
-df_zeroimp <- benchmark_zeroimp_scores(benchmark_release, names(datasets))
+df_zeroimp <- benchmark_zeroimp_scores_cached(benchmark_release, names(datasets))
 # Canonical five only: extra stored neighborhood modularities are diagnostics,
 # and cannot add panels or replace a missing k=3 score.
 

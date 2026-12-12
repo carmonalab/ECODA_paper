@@ -16,17 +16,12 @@ suppressPackageStartupMessages({
   library(forcats)
   library(ggplot2)
   library(patchwork)
-  library(vegan)
-  library(cluster)
-  library(igraph)
-  library(mclust)
-  library(Matrix)
-  library(thisutils)
 })
 
 source("src/utils/constants.R")
 source("src/utils/scoring_metrics.R")
 source("src/utils/evaluation_scores.R")
+source("src/notebooks/benchmark_analysis.R")
 
 base_dir <- "data/derived/gongsharma_4subsets_20261208"
 core_scores_path <- "data/derived/benchmark_reporting_20261110_v2/core_scores.csv"
@@ -52,25 +47,16 @@ verify_md5_sidecar <- function(path) {
   invisible(actual)
 }
 
-read_rds_verified <- function(path) {
+read_verified <- function(path, reader) {
   verify_md5_sidecar(path)
-  readRDS(path)
-}
-
-read_feather_verified <- function(path) {
-  verify_md5_sidecar(path)
-  as.data.frame(arrow::read_feather(path), stringsAsFactors = FALSE)
+  reader(path)
 }
 
 extract_distance_from_feather <- function(df, is_embedding = FALSE) {
   idx_col <- "__index_level_0__"
-  if (!idx_col %in% colnames(df)) {
-    stop("Feather artifact missing ", idx_col)
-  }
+  if (!idx_col %in% colnames(df)) stop("Feather artifact missing ", idx_col)
   ids <- as.character(df[[idx_col]])
-  if (anyNA(ids) || anyDuplicated(ids)) {
-    stop("Feather artifact has missing or duplicate sample IDs")
-  }
+  if (anyNA(ids) || anyDuplicated(ids)) stop("Feather artifact has missing or duplicate sample IDs")
   mat <- as.matrix(df[, setdiff(colnames(df), idx_col), drop = FALSE])
   storage.mode(mat) <- "numeric"
   rownames(mat) <- ids
@@ -79,12 +65,9 @@ extract_distance_from_feather <- function(df, is_embedding = FALSE) {
     return(stats::dist(mat, method = "euclidean"))
   }
   if (!identical(rownames(mat), colnames(mat))) {
-    if (!setequal(rownames(mat), colnames(mat))) {
-      stop("Distance feather rownames/colnames mismatch")
-    }
+    if (!setequal(rownames(mat), colnames(mat))) stop("Distance feather rownames/colnames mismatch")
     mat <- mat[ids, ids, drop = FALSE]
   }
-  # Symmetrize tiny float noise (< 1e-10) after verifying symmetry
   if (!isTRUE(all.equal(unname(mat), unname(t(mat)), tolerance = 1e-10))) {
     stop("Distance feather matrix is not symmetric within tolerance 1e-10")
   }
@@ -152,11 +135,26 @@ feather_method_specs <- list(
   "PILOT-GM-VAE_hvg2000"          = list(suffix = "hvg2000_highres_pilotgm_dists.feather",    is_embedding = FALSE)
 )
 
+score_row <- function(ds, label, mk, res, n_samples, dropped_ids, source_tag) {
+  data.frame(
+    dataset = ds,
+    subset_label = label,
+    method_key = mk,
+    method = unname(method_label_map_main[mk]),
+    metric = metrics,
+    value = vapply(metrics, function(m) as.numeric(res[[m]]), numeric(1)),
+    n_samples = n_samples,
+    dropped_samples = paste(dropped_ids, collapse = ";"),
+    score_source = source_tag,
+    stringsAsFactors = FALSE
+  )
+}
+
 scored_rows <- list()
 
 for (sub in new_subsets) {
   ds <- sub$key
-  meta <- read_rds_verified(file.path(base_dir, "results", paste0(ds, "_metadata.rds")))
+  meta <- read_verified(file.path(base_dir, "results", paste0(ds, "_metadata.rds")), readRDS)
   true_labels <- meta$labels
   stopifnot(length(true_labels) == sub$expected_n, !is.null(names(true_labels)))
   cat(sprintf("\n=== Scoring %s (%s, n_cells=%d) ===\n", ds, sub$label, meta$n_cells))
@@ -164,7 +162,7 @@ for (sub in new_subsets) {
   # 2a. R methods (.rds)
   for (mk in names(rds_method_files)) {
     fpath <- file.path(base_dir, "results", paste0(ds, "_", rds_method_files[[mk]]))
-    obj <- read_rds_verified(fpath)
+    obj <- read_verified(fpath, readRDS)
     dist_obj <- evaluation_distance(obj$dist_mat)
     ids <- attr(dist_obj, "Labels")
     is_scitd <- identical(mk, "scITD_hvg2000_factors5")
@@ -180,38 +178,18 @@ for (sub in new_subsets) {
     }
 
     aligned_true <- .evaluation_named_labels(true_labels, ids, allow_drops = is_scitd)
+    used_labels <- .evaluation_named_labels(obj$labels, ids, allow_drops = FALSE)
     if (is_null) {
-      used_labels <- .evaluation_named_labels(obj$labels, ids, allow_drops = FALSE)
       if (!identical(sort(as.character(used_labels)), sort(as.character(aligned_true)))) {
         stop(sprintf("NULL labels category count mismatch in %s", ds))
       }
-    } else {
-      used_labels <- .evaluation_named_labels(obj$labels, ids, allow_drops = FALSE)
-      if (!identical(as.character(used_labels), as.character(aligned_true))) {
-        stop(sprintf("Stored labels disagree with metadata labels in %s / %s", ds, mk))
-      }
+    } else if (!identical(as.character(used_labels), as.character(aligned_true))) {
+      stop(sprintf("Stored labels disagree with metadata labels in %s / %s", ds, mk))
     }
 
     res <- calc_sep_score(dist_obj, used_labels, parallel = 1)
-    # Cross-check against stored scores if present
-    if (!is.null(obj$scores)) {
-      diffs <- vapply(metrics, function(m) abs(res[[m]] - obj$scores[[m]]), numeric(1))
-      if (max(diffs) > 1e-8) {
-        cat(sprintf("  [info] %s/%s max |rescore - stored| = %.3e\n", ds, mk, max(diffs)))
-      }
-    }
-
-    scored_rows[[length(scored_rows) + 1L]] <- data.frame(
-      dataset = ds,
-      subset_label = sub$label,
-      method_key = mk,
-      method = unname(method_label_map_main[mk]),
-      metric = metrics,
-      value = vapply(metrics, function(m) as.numeric(res[[m]]), numeric(1)),
-      n_samples = length(ids),
-      dropped_samples = paste(dropped_ids, collapse = ";"),
-      score_source = "calc_sep_score_rds",
-      stringsAsFactors = FALSE
+    scored_rows[[length(scored_rows) + 1L]] <- score_row(
+      ds, sub$label, mk, res, length(ids), dropped_ids, "calc_sep_score_rds"
     )
   }
 
@@ -219,23 +197,13 @@ for (sub in new_subsets) {
   for (mk in names(feather_method_specs)) {
     spec <- feather_method_specs[[mk]]
     fpath <- file.path(base_dir, "embeddings", paste0(ds, "_", spec$suffix))
-    df_feat <- read_feather_verified(fpath)
+    df_feat <- read_verified(fpath, function(p) as.data.frame(arrow::read_feather(p), stringsAsFactors = FALSE))
     dist_obj <- extract_distance_from_feather(df_feat, is_embedding = spec$is_embedding)
     ids <- attr(dist_obj, "Labels")
     used_labels <- .evaluation_named_labels(true_labels, ids, allow_drops = FALSE)
     res <- calc_sep_score(dist_obj, used_labels, parallel = 1)
-
-    scored_rows[[length(scored_rows) + 1L]] <- data.frame(
-      dataset = ds,
-      subset_label = sub$label,
-      method_key = mk,
-      method = unname(method_label_map_main[mk]),
-      metric = metrics,
-      value = vapply(metrics, function(m) as.numeric(res[[m]]), numeric(1)),
-      n_samples = length(ids),
-      dropped_samples = "",
-      score_source = "calc_sep_score_feather",
-      stringsAsFactors = FALSE
+    scored_rows[[length(scored_rows) + 1L]] <- score_row(
+      ds, sub$label, mk, res, length(ids), character(), "calc_sep_score_feather"
     )
   }
 }
@@ -293,34 +261,25 @@ subset_linetypes <- c(
   "Old females (n=254)"   = "dotdash"
 )
 
-make_panel <- function(metric_key, y_label) {
-  panel_df <- all_scores %>%
-    filter(metric == .env$metric_key) %>%
-    arrange(method, subset_label)
-  ggplot(panel_df, aes(x = fct_reorder(method, value, .desc = TRUE, .fun = mean), y = value)) +
-    stat_summary(fun.data = "mean_se", geom = "errorbar", width = 0.2) +
-    stat_summary(fun = mean, geom = "bar", fill = "white", color = "black") +
-    geom_point(aes(shape = subset_label, color = subset_label), size = pointsize) +
-    geom_line(aes(group = subset_label, linetype = subset_label, color = subset_label), alpha = 1) +
+plot_scores <- all_scores %>%
+  transmute(dataset = subset_label, method = method, score = metric, value = value)
+
+make_panel <- function(metric_key) {
+  sub_df <- plot_scores[plot_scores$score == metric_key, , drop = FALSE]
+  ord <- names(sort(tapply(sub_df$value, sub_df$method, mean), decreasing = TRUE))
+  plot_benchmark_raw_metric(
+    plot_scores, metric_key,
+    method_order = ord, reference = NULL
+  ) +
     scale_color_manual(values = subset_colors) +
     scale_shape_manual(values = subset_shapes) +
     scale_linetype_manual(values = subset_linetypes) +
     scale_y_continuous(expand = expansion(mult = c(0.05, 0.10))) +
-    labs(x = "", y = y_label) +
-    theme_classic() +
-    theme(axis.text.x = element_text(angle = 65, vjust = 1, hjust = 1))
+    labs(y = paste0("Separation score (", score_label_map[[metric_key]], ")"))
 }
 
-metric_labels <- c(
-  anosim_score   = "Separation score (ANOSIM)",
-  mod_knn3_score = "Separation score (Modularity (knn3))",
-  cluster_score  = "Separation score (ARI)",
-  sil_score      = "Separation score (Silhouette)",
-  lisi_score     = "Separation score (sLISI)"
-)
-
-metric_plots <- lapply(names(metric_labels), function(m) make_panel(m, metric_labels[[m]]))
-names(metric_plots) <- names(metric_labels)
+metric_plots <- lapply(metrics, make_panel)
+names(metric_plots) <- metrics
 
 combined_plot <- wrap_plots(
   c(metric_plots, list(patchwork::guide_area())),

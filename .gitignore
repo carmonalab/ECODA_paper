@@ -74,6 +74,8 @@ trained_models/
 notebooks/dataset_onboarding/download_log.md
 notebooks/dataset_onboarding/*.html
 notebooks/dataset_onboarding/*_files/
+.agents/plans/*.html
+.agents/plans/*_files/
 
 /.quarto/
 **/*.quarto_ipynb

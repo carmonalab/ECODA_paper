@@ -2622,3 +2622,172 @@ write_batch_release_artifact <- function(value, path, csv = FALSE) {
   validate_batch_artifact(path, "derived release artifact")
   invisible(path)
 }
+
+check_local_sidecar <- function(path) {
+  path <- normalizePath(path, mustWork = TRUE)
+  fields <- .batch_sidecar_fields(path)
+  stopifnot(
+    identical(tolower(fields$MD5), tolower(unname(tools::md5sum(path)))),
+    identical(as.character(fields$SIZE), as.character(file.info(path)$size)),
+    identical(basename(fields$PATH), basename(path))
+  )
+  path
+}
+
+read_dist_feather_strict <- function(path, sample_ids) {
+  check_local_sidecar(path)
+  tbl <- as.data.frame(arrow::read_feather(path), check.names = FALSE)
+  stopifnot("__index_level_0__" %in% names(tbl))
+  rids <- as.character(tbl[["__index_level_0__"]])
+  tbl[["__index_level_0__"]] <- NULL
+  cids <- as.character(colnames(tbl))
+  mat <- as.matrix(tbl)
+  storage.mode(mat) <- "double"
+  rownames(mat) <- rids
+  colnames(mat) <- cids
+  stopifnot(
+    identical(rids, cids),
+    setequal(rids, sample_ids),
+    length(rids) == length(sample_ids),
+    all(is.finite(mat)),
+    all(mat >= 0),
+    max(abs(diag(mat))) <= 1e-10,
+    max(abs(mat - t(mat))) <= 1e-10
+  )
+  stats::as.dist(mat[sample_ids, sample_ids, drop = FALSE])
+}
+
+read_rds_bundle_strict <- function(path, key, sample_ids) {
+  check_local_sidecar(path)
+  obj <- readRDS(path)
+  bundle <- if (!is.null(obj[[key]]) && is.list(obj[[key]])) obj[[key]] else obj
+  stopifnot(is.list(bundle), !is.null(bundle$dist_mat))
+  dmat <- as.matrix(bundle$dist_mat)
+  ids <- rownames(dmat)
+  stopifnot(
+    !is.null(ids),
+    identical(ids, colnames(dmat)),
+    setequal(ids, sample_ids),
+    all(is.finite(dmat)),
+    all(dmat >= 0),
+    max(abs(diag(dmat))) <= 1e-10,
+    max(abs(dmat - t(dmat))) <= 1e-10
+  )
+  bundle$dist_mat <- stats::as.dist(dmat[sample_ids, sample_ids, drop = FALSE])
+  bundle
+}
+
+load_local_stage5_view <- function(dataset, view_name, dir, label_col, batch_col, expected_n) {
+  subdir <- if (view_name == "batch_effect_uncorrected") "uncorrected_final" else "corrected_final"
+  base <- file.path(dir, subdir)
+  meta_path <- check_local_sidecar(file.path(base, "metadata", paste0(dataset, "_sample_metadata.feather")))
+  meta <- as.data.frame(arrow::read_feather(meta_path), stringsAsFactors = FALSE)
+  ids <- as.character(meta$Sample)
+  stopifnot(
+    length(ids) == as.integer(expected_n),
+    !anyDuplicated(ids),
+    all(c("Sample", label_col, batch_col) %in% names(meta))
+  )
+  rownames(meta) <- ids
+  true_bio <- stats::setNames(as.character(meta[[label_col]]), ids)
+
+  methods_vec <- batch_release_method_keys(view_name)
+  method_objs <- list()
+  for (mk in methods_vec) {
+    if (mk %in% c("MrVI_hvg2000", "PILOT_hvg2000", "QOT_hvg2000")) {
+      short_py <- tolower(sub("_hvg2000$", "", mk))
+      fpath <- file.path(base, "embeddings", paste0(dataset, "_", view_name, "_final_hvg2000_highres_", short_py, "_dists.feather"))
+      d <- read_dist_feather_strict(fpath, ids)
+      bundle <- list(dist_mat = d, labels = true_bio, feat_mat = NULL, scores = NULL)
+      path_used <- fpath
+    } else {
+      rpath <- file.path(base, "results", paste0(dataset, "_", view_name, "_final_", mk, ".rds"))
+      bundle <- read_rds_bundle_strict(rpath, mk, ids)
+      path_used <- rpath
+    }
+    method_objs[[mk]] <- list(
+      dist_mat = bundle$dist_mat,
+      feat_mat = if (!is.null(bundle$feat_mat)) as.matrix(bundle$feat_mat)[ids, , drop = FALSE] else NULL,
+      labels = if (mk == "ECODA_authors_HR_NULL" && !is.null(bundle$labels)) bundle$labels else true_bio,
+      scores = bundle$scores,
+      path = path_used
+    )
+  }
+
+  list(
+    dataset = dataset,
+    view = view_name,
+    metadata = meta,
+    sample_ids = ids,
+    label_col = label_col,
+    batch_col = batch_col,
+    evaluations = list(primary = true_bio),
+    primary_evaluation = "primary",
+    methods = method_objs
+  )
+}
+
+becm_screen_clr <- function(clr, batch) {
+  stopifnot(
+    is.matrix(clr), is.numeric(clr), all(is.finite(clr)),
+    nrow(clr) == length(batch), ncol(clr) >= 1L, !anyNA(batch), all(nzchar(trimws(batch))),
+    !is.null(rownames(clr)), all(nzchar(trimws(rownames(clr)))), !anyDuplicated(rownames(clr)),
+    !is.null(colnames(clr)), all(nzchar(trimws(colnames(clr)))), !anyDuplicated(colnames(clr))
+  )
+  group <- factor(batch)
+  stopifnot(nlevels(group) >= 2L, all(table(group) >= 2L))
+  rows <- lapply(seq_len(ncol(clr)), function(j) {
+    y <- clr[, j]
+    val <- if (length(unique(y)) == 1L) {
+      list(statistic = 0, p.value = 1)
+    } else if (nlevels(group) == 2L) {
+      stats::wilcox.test(y ~ group, exact = FALSE, correct = TRUE)
+    } else {
+      stats::kruskal.test(y ~ group)
+    }
+    meds <- tapply(y, group, stats::median)
+    data.frame(
+      cell_type = colnames(clr)[j],
+      p = val$p.value,
+      statistic = unname(val$statistic),
+      median_clr_range = max(meds) - min(meds),
+      stringsAsFactors = FALSE
+    )
+  })
+  res <- do.call(rbind, rows)
+  res$p_bh <- stats::p.adjust(res$p, "BH")
+  stopifnot(all(is.finite(res$p)), all(is.finite(res$p_bh)))
+  res
+}
+
+becm_drop_clr <- function(clr, screen, cutoff = 2.0) {
+  stopifnot(identical(colnames(clr), screen$cell_type))
+  sig <- screen$p_bh < 0.05
+  keep <- !(sig & screen$median_clr_range >= cutoff)
+  stopifnot(sum(keep) >= 2L)
+  feats <- clr[, keep, drop = FALSE]
+  feats <- feats - rowMeans(feats)
+  list(
+    feat_mat = feats,
+    dist_mat = stats::dist(feats),
+    n_initial = ncol(clr),
+    n_significant = sum(sig),
+    n_dropped = sum(!keep),
+    n_remaining = sum(keep),
+    status = "PASS"
+  )
+}
+
+compute_mds_coords <- function(dist_obj, ids) {
+  d <- as.matrix(dist_obj)[ids, ids, drop = FALSE]
+  res <- stats::cmdscale(stats::as.dist(d), k = 2, eig = TRUE)
+  eig <- res$eig
+  pos <- sum(eig[eig > 0])
+  pct <- if (pos > 0) signif(100 * eig[1:2] / pos, 2L) else c(0, 0)
+  pts <- res$points
+  if (ncol(pts) < 2L) pts <- cbind(pts, 0)
+  list(
+    coords = data.frame(Sample = ids, MDS1 = pts[, 1], MDS2 = pts[, 2], stringsAsFactors = FALSE),
+    pct = pct
+  )
+}

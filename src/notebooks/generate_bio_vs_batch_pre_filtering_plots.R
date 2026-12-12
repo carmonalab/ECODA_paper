@@ -38,20 +38,36 @@ CRITERION_NAMES <- c(
 )
 
 verify_sidecar_md5_size <- function(path) {
-  if (!file.exists(path) || file.info(path)$size <= 0L) {
-    stop("Missing or empty required input file: ", path)
-  }
-  fields <- .batch_sidecar_fields(path)
-  actual_md5 <- tolower(unname(tools::md5sum(path)))
-  actual_size <- as.character(file.info(path)$size)
-  if (!identical(tolower(fields$MD5), actual_md5)) {
-    stop("MD5 mismatch for ", path, ": expected ", fields$MD5, ", got ", actual_md5)
-  }
-  if (!identical(fields$SIZE, actual_size)) {
-    stop("SIZE mismatch for ", path, ": expected ", fields$SIZE, ", got ", actual_size)
-  }
-  invisible(fields)
+  check_local_sidecar(path)
+  invisible(.batch_sidecar_fields(path))
 }
+
+KEPT_BATCH_ROWS <- list(
+  Breast_cancer = list(
+    combined = c("10x 3' v3 | 12 hour", "10x 3' v3 | 15 minute"),
+    suspension_dissociation_time = c("12 hour", "15 minute"),
+    assay = c("10x 3' v3")
+  ),
+  Covid19_PBMC = list(default = c("d02", "d09", "d13")),
+  Lung = list(default = c(
+    "Goveia_Carmeliet_2020",
+    "Lambrechts_Thienpont_2018_6149v2",
+    "Lambrechts_Thienpont_2018_6653",
+    "Leader_Merad_2021_10x_3p_v2_beads_cite",
+    "Leader_Merad_2021_10x_3p_v2_digest-deadcell_cite",
+    "Leader_Merad_2021_10x_5p_v1_CD2"
+  )),
+  Lupus_PBMC = list(default = c(
+    "dmx_AbFlare-4",
+    "dmx_YS-JY-20_pool3",
+    "dmx_YS-JY-20_pool4",
+    "dmx_YS-JY-21_pool1",
+    "dmx_YS-JY-21_pool2",
+    "dmx_YS-JY-22_pool5",
+    "dmx_YS-JY-22_pool6"
+  )),
+  Stephenson = list(default = c("Cambridge", "Ncl"))
+)
 
 evaluate_exclusion_annotations <- function(dataset, batch_name, counts_mat, folder_id) {
   row_names <- rownames(counts_mat)
@@ -74,71 +90,27 @@ evaluate_exclusion_annotations <- function(dataset, batch_name, counts_mat, fold
     )
   )
   ds_col_reasons <- all_col_reasons[[dataset]]
-  if (is.null(ds_col_reasons)) {
-    excluded_col_reasons <- character(0)
-  } else {
-    excluded_col_reasons <- ds_col_reasons[names(ds_col_reasons) %in% col_names]
-  }
+  excluded_col_reasons <- if (is.null(ds_col_reasons)) character(0) else ds_col_reasons[names(ds_col_reasons) %in% col_names]
   excluded_cols <- stats::setNames(col_names %in% names(excluded_col_reasons), col_names)
 
   # Columns used when evaluating per-row batch balance rules
-  if (dataset == "Lung") {
-    eval_cols <- setdiff(col_names, "chronic obstructive pulmonary disease")
+  eval_cols <- if (dataset == "Lung") {
+    setdiff(col_names, "chronic obstructive pulmonary disease")
   } else {
-    eval_cols <- setdiff(col_names, names(excluded_col_reasons))
+    setdiff(col_names, names(excluded_col_reasons))
   }
-  if (length(eval_cols) == 0L) {
-    eval_cols <- col_names
-  }
+  if (length(eval_cols) == 0L) eval_cols <- col_names
 
   # Retained vs excluded batch rows
   excluded_rows <- stats::setNames(rep(FALSE, length(row_names)), row_names)
-  if (dataset == "Breast_cancer") {
-    if (batch_name == "combined") {
-      kept <- c("10x 3' v3 | 12 hour", "10x 3' v3 | 15 minute")
-      excluded_rows <- stats::setNames(!(row_names %in% kept), row_names)
-    } else if (batch_name == "suspension_dissociation_time") {
-      kept <- c("12 hour", "15 minute")
-      excluded_rows <- stats::setNames(!(row_names %in% kept), row_names)
-    } else if (batch_name == "assay") {
-      kept <- c("10x 3' v3")
-      excluded_rows <- stats::setNames(!(row_names %in% kept), row_names)
-    }
-  } else if (dataset == "Covid19_PBMC") {
-    kept <- c("d02", "d09", "d13")
-    excluded_rows <- stats::setNames(!(row_names %in% kept), row_names)
-  } else if (dataset == "Diabetes") {
+  if (dataset %in% c("Diabetes", "Myocardial_infarction", "Parkinson")) {
     excluded_rows[] <- TRUE
-  } else if (dataset == "Kidney_KPMP_full") {
-    if (batch_name == "region.l1") {
-      excluded_rows <- stats::setNames(row_names == "Papilla", row_names)
-    }
-  } else if (dataset == "Lung") {
-    kept <- c(
-      "Goveia_Carmeliet_2020",
-      "Lambrechts_Thienpont_2018_6149v2",
-      "Lambrechts_Thienpont_2018_6653",
-      "Leader_Merad_2021_10x_3p_v2_beads_cite",
-      "Leader_Merad_2021_10x_3p_v2_digest-deadcell_cite",
-      "Leader_Merad_2021_10x_5p_v1_CD2"
-    )
-    excluded_rows <- stats::setNames(!(row_names %in% kept), row_names)
-  } else if (dataset == "Lupus_PBMC") {
-    kept <- c(
-      "dmx_AbFlare-4",
-      "dmx_YS-JY-20_pool3",
-      "dmx_YS-JY-20_pool4",
-      "dmx_YS-JY-21_pool1",
-      "dmx_YS-JY-21_pool2",
-      "dmx_YS-JY-22_pool5",
-      "dmx_YS-JY-22_pool6"
-    )
-    excluded_rows <- stats::setNames(!(row_names %in% kept), row_names)
-  } else if (dataset == "Stephenson") {
-    kept <- c("Cambridge", "Ncl")
-    excluded_rows <- stats::setNames(!(row_names %in% kept), row_names)
-  } else if (dataset %in% c("Myocardial_infarction", "Parkinson")) {
-    excluded_rows[] <- TRUE
+  } else if (dataset == "Kidney_KPMP_full" && batch_name == "region.l1") {
+    excluded_rows <- stats::setNames(row_names == "Papilla", row_names)
+  } else if (!is.null(KEPT_BATCH_ROWS[[dataset]])) {
+    ds_kept <- KEPT_BATCH_ROWS[[dataset]]
+    kept <- if (!is.null(ds_kept[[batch_name]])) ds_kept[[batch_name]] else ds_kept$default
+    if (!is.null(kept)) excluded_rows <- stats::setNames(!(row_names %in% kept), row_names)
   }
 
   criteria_mat <- matrix(
@@ -256,12 +228,8 @@ render_annotated_bio_vs_batch_pdf <- function(counts_mat, dataset, batch_name, l
     stop("Invalid criteria_keep: ", paste(active_criteria, collapse = ", "))
   }
 
-  row_totals <- rowSums(counts_mat)
-  pct_mat <- matrix(0, nrow = nrow(counts_mat), ncol = ncol(counts_mat), dimnames = dimnames(counts_mat))
-  nz <- row_totals > 0
-  if (any(nz)) {
-    pct_mat[nz, ] <- 100 * sweep(counts_mat[nz, , drop = FALSE], 1L, row_totals[nz], "/")
-  }
+  pct_mat <- 100 * prop.table(counts_mat, 1L)
+  pct_mat[!is.finite(pct_mat)] <- 0
 
   ann <- evaluate_exclusion_annotations(dataset, batch_name, counts_mat, folder_id)
 
@@ -714,8 +682,11 @@ generate_unfiltered_9cohorts <- function(plot_root, table_root, folder_id) {
 cat("Generating Folder 2: 02_unfiltered_ge500_9cohorts ...\n")
 generate_unfiltered_9cohorts(dir_02, tables_02, "02_unfiltered_ge500_9cohorts")
 
-cat("Generating Folder 3: 03_unfiltered_ge500_with_excluded_candidates ...\n")
-generate_unfiltered_9cohorts(dir_03, tables_03, "03_unfiltered_ge500_with_excluded_candidates")
+cat("Populating Folder 3 (9 cohorts copied from Folder 2) + excluded candidates ...\n")
+f2_pdfs <- list.files(dir_02, pattern = "\\.pdf$", full.names = TRUE)
+f2_csvs <- list.files(tables_02, pattern = "\\.csv$", full.names = TRUE)
+if (length(f2_pdfs)) stopifnot(all(file.copy(f2_pdfs, file.path(dir_03, basename(f2_pdfs)), overwrite = TRUE)))
+if (length(f2_csvs)) stopifnot(all(file.copy(f2_csvs, file.path(tables_03, basename(f2_csvs)), overwrite = TRUE)))
 
 excluded_specs <- list(
   list(dataset = "Myocardial_infarction", expected_n = 24L,

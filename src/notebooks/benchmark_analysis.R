@@ -567,6 +567,32 @@ benchmark_zeroimp_scores <- function(release, datasets) {
   comparison
 }
 
+# Load extended 49-setting zero-handling sweep CSV when present, falling back
+# to the release control's reviewed __zeroimp__ bundles.
+benchmark_zeroimp_scores_cached <- function(
+  release,
+  datasets,
+  sweep_csv = file.path(
+    Sys.getenv("PROJECT_ROOT", "."),
+    "data/derived/zeroimp_count_sweep_20261127/zeroimp_scores_all11.csv"
+  )
+) {
+  if (!is.null(sweep_csv) && nzchar(sweep_csv) && file.exists(sweep_csv)) {
+    frame <- utils::read.csv(sweep_csv, stringsAsFactors = FALSE)
+    required <- c("dataset", "method", "score", "value", "status")
+    stopifnot(all(required %in% names(frame)))
+    frame <- frame[frame$dataset %in% datasets, , drop = FALSE]
+    stopifnot(setequal(unique(frame$dataset), datasets))
+    eligible <- Reduce(intersect, lapply(datasets, function(ds) {
+      unique(frame$method[frame$dataset == ds & frame$status == "PASS"])
+    }))
+    comparison <- frame[frame$method %in% eligible, , drop = FALSE]
+    benchmark_validate_screen_scores(comparison)
+    return(comparison)
+  }
+  benchmark_zeroimp_scores(release, datasets)
+}
+
 benchmark_transformation_scores <- function(release, datasets) {
   if (!exists("validate_transformation_result", mode = "function") ||
       !exists("transformation_analysis_policy", mode = "function"))
@@ -586,6 +612,55 @@ benchmark_transformation_scores <- function(release, datasets) {
     rm(item, table)
   }
   benchmark_validate_screen_scores(do.call(rbind, frames))
+}
+
+# Load unified counts_all__0.5 transformation screen RDS cache when present,
+# verifying each .md5 sidecar; falls back to benchmark_transformation_scores().
+benchmark_transformation_scores_cached <- function(
+  release,
+  datasets,
+  cache_dir = file.path(
+    Sys.getenv("PROJECT_ROOT", "."),
+    "data/derived/transformation_counts_all_0.5_20261121"
+  )
+) {
+  rds_paths <- file.path(cache_dir, paste0(datasets, "_trans_counts_all_0.5.rds"))
+  md5_paths <- paste0(rds_paths, ".md5")
+  if (!is.null(cache_dir) && nzchar(cache_dir) &&
+      all(file.exists(rds_paths)) && all(file.exists(md5_paths))) {
+    columns <- if (exists("transformation_analysis_policy", mode = "function")) {
+      transformation_analysis_policy()$score_columns
+    } else {
+      c(
+        anosim_score = "ANOSIM_score",
+        mod_knn3_score = "Modularity_score",
+        cluster_score = "Adjusted_Rand_Index",
+        sil_score = "Silhouette_score",
+        lisi_score = "LISI_score"
+      )
+    }
+    frames <- list()
+    for (j in seq_along(datasets)) {
+      ds <- datasets[[j]]
+      rec <- sub("^MD5=", "", grep("^MD5=", readLines(md5_paths[[j]], warn = FALSE), value = TRUE)[1L])
+      stopifnot(length(rec) == 1L, !is.na(rec), identical(unname(tools::md5sum(rds_paths[[j]])), rec))
+      tbl <- readRDS(rds_paths[[j]])[["__trans__"]]
+      if (exists("validate_transformation_result", mode = "function")) {
+        validate_transformation_result(tbl)
+      }
+      for (i in seq_len(nrow(tbl))) {
+        frames[[length(frames) + 1L]] <- data.frame(
+          dataset = ds,
+          method = as.character(tbl$trans_method[[i]]),
+          score = names(columns),
+          value = vapply(unname(columns), function(col) tbl[[col]][[i]], numeric(1)),
+          stringsAsFactors = FALSE
+        )
+      }
+    }
+    return(benchmark_validate_screen_scores(do.call(rbind, frames)))
+  }
+  benchmark_transformation_scores(release, datasets)
 }
 
 # Diagnostic only: average the five original metric values within each
@@ -2477,6 +2552,108 @@ spread_log_label_y_centered <- function(
   )
   data$log_label_x <- max(data$log_max_x) + x_offset
   data
+}
+
+plot_cost_scaling <- function(
+  data,
+  x_col,
+  y_col,
+  x_label,
+  y_label,
+  x_breaks,
+  y_breaks,
+  x_labels = function(x) sapply(x, scientific_A_10n),
+  spread_fn = spread_log_label_y,
+  min_gap = 0.22,
+  x_offset = 0.18,
+  x_right_pad_log = 0.65,
+  tag = NULL
+) {
+  regression_lines <- fit_log_log_lines(data, y_col, x_col = x_col)
+  line_ends <- regression_lines %>%
+    dplyr::group_by(method) %>%
+    dplyr::summarise(
+      max_x = max(.data[[x_col]]),
+      pred_y = fitted[which.max(.data[[x_col]])],
+      .groups = "drop"
+    ) %>%
+    dplyr::mutate(log_max_x = log10(max_x), log_pred_y = log10(pred_y))
+  line_ends_raw <- spread_fn(line_ends, min_gap = min_gap, x_offset = x_offset) %>%
+    dplyr::mutate(
+      endpoint_x = 10^log_max_x,
+      endpoint_y = 10^log_pred_y,
+      label_x = 10^log_label_x,
+      label_y = 10^log_label_y
+    )
+  p <- ggplot2::ggplot(
+    data,
+    ggplot2::aes(x = .data[[x_col]], y = .data[[y_col]], color = method)
+  ) +
+    ggplot2::annotation_logticks(sides = "bl", color = "grey80") +
+    ggplot2::geom_point(shape = 4, size = 1, stroke = 1.25, alpha = 0.5) +
+    ggplot2::geom_line(
+      data = regression_lines,
+      ggplot2::aes(x = .data[[x_col]], y = fitted, color = method),
+      inherit.aes = FALSE,
+      linewidth = 0.7
+    ) +
+    ggplot2::geom_segment(
+      data = line_ends_raw,
+      ggplot2::aes(x = endpoint_x, y = endpoint_y, xend = label_x, yend = label_y),
+      inherit.aes = FALSE,
+      color = "grey50",
+      linewidth = 0.2
+    ) +
+    ggplot2::geom_text(
+      data = line_ends_raw,
+      ggplot2::aes(x = label_x, y = label_y, label = method, color = method),
+      hjust = 0,
+      size = 4,
+      show.legend = FALSE
+    ) +
+    ggplot2::labs(x = x_label, y = y_label, tag = tag) +
+    ggplot2::theme_minimal() +
+    ggplot2::scale_x_log10(
+      breaks = x_breaks,
+      labels = x_labels,
+      limits = c(min(data[[x_col]]), max(data[[x_col]]) * 10^x_right_pad_log)
+    ) +
+    ggplot2::scale_y_log10(
+      breaks = y_breaks,
+      labels = scales::trans_format("log10", scales::math_format(10^.x))
+    ) +
+    ggplot2::theme(legend.position = "none")
+  p
+}
+
+build_pca_and_boxplot <- function(result_list, ds) {
+  b_hr <- result_list$bmark[[ds]]$ECODA_authors_HR
+  b_top <- result_list$bmark[[ds]]$ECODA_authors_HR_top_varexp0
+  feat_mat_recalc <- b_top$feat_mat
+  feat_mat <- b_hr$feat_mat[, colnames(feat_mat_recalc), drop = FALSE]
+  labels <- b_hr$labels
+  df_logr <- as.data.frame(feat_mat_recalc[, 1, drop = FALSE] * 2)
+  df_logr$Groups <- labels
+
+  p_pca <- plot_pca(
+    feat_mat = feat_mat,
+    labels = labels,
+    cluster_score = FALSE, mod_score = FALSE, anosim_score = FALSE,
+    coord_equal = TRUE,
+    title = ds,
+    n_ct_show = 4, invisible = "quali", repel = TRUE, pointsize = 2
+  )
+  p_box <- ggplot2::ggplot(df_logr, ggplot2::aes(x = Groups, y = !!rlang::sym(colnames(df_logr)[1]), fill = Groups)) +
+    ggplot2::geom_boxplot(outlier.shape = NA, alpha = 0.7) +
+    ggplot2::geom_jitter(width = 0.2, size = 1, alpha = 0.5) +
+    ggplot2::theme_classic() +
+    ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1)) +
+    ggplot2::labs(
+      x = NULL,
+      y = paste0("Log ratio\n", colnames(feat_mat_recalc)[1], " / ", colnames(feat_mat_recalc)[2])
+    ) &
+    Seurat::NoLegend()
+  list(pca = p_pca, box = p_box)
 }
 
 # Rank scaling

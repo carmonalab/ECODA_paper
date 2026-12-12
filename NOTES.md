@@ -1400,7 +1400,7 @@ into separate technology clusters. This is **not** a processing error:
 ### Root Cause & Upstream Fix (Pipeline 2)
 Forensic audit of the downloaded CZ CELLxGENE Kidney KPMP H5AD (`Kidney_KPMP_full.h5ad`, Lake et al., *Nature* 2023; `304,652` cells × `33,140` genes; `88` specimens; `80` retained after `region.l1 != "Papilla"` and `>= 500` cells/specimen: `35` `nucleus`, `45` `cell`) established that 17 single-cell specimens (`cell_B`) were re-quantified against an unfiltered GTF while 28 single-cell (`cell_A`) and 35 single-nucleus (`nucleus`) specimens share the standard Cell Ranger filtered GTF.
 
-To harmonize the gene universe without touching biological labels (`condition.l1` never accessed), we implemented **Option A symmetric GTF harmonization** in [`src/2_dataset_specific_preprocessing/1.8.1_filter_kidney_kpmp_gtf.py`](file:///Users/christianhalter/Desktop/ECODA_paper/src/2_dataset_specific_preprocessing/1.8.1_filter_kidney_kpmp_gtf.py) (registered as explicit selector `kidney_kpmp_gtf_filter` in [`src/2_dataset_specific_preprocessing/1_submit_hpc.sh`](file:///Users/christianhalter/Desktop/ECODA_paper/src/2_dataset_specific_preprocessing/1_submit_hpc.sh), verified by [`tests/test_kidney_kpmp_gtf_filter.py`](file:///Users/christianhalter/Desktop/ECODA_paper/tests/test_kidney_kpmp_gtf_filter.py), commits `707524f3` & `1de31ed1`):
+To harmonize the gene universe without touching biological labels (`condition.l1` never accessed), we implemented **Option A symmetric GTF harmonization** in `src/2_dataset_specific_preprocessing/1.8.1_filter_kidney_kpmp_gtf.py` (registered as explicit selector `kidney_kpmp_gtf_filter` in `src/2_dataset_specific_preprocessing/1_submit_hpc.sh`, verified by `tests/test_kidney_kpmp_gtf_filter.py`, commits `707524f3` & `1de31ed1`):
 - **Technical split (zero label leakage):** Within `suspension_type == "cell"`, `MT-RNR2` (`ENSG00000210082`) count `> 0` cleanly partitions `17` `cell_B` vs `28` `cell_A` specimens (`35` `nucleus` all `0`).
 - **Removed genes (`4,294 / 33,140`; `28,846` retained in Stage 2; `28,726` after Stage 3 `min_cells=3`):**
   - **`cell_B_only` (`sum_A == 0 & sum_N == 0 & sum_B > 0`): `3,652` genes** — predominantly `processed_pseudogene` (`1,083`), `lncRNA` (`943`), `transcribed_unprocessed_pseudogene` (`487`), `TEC` (`429`), `transcribed_processed_pseudogene` (`296`), `misc_RNA` (`119`), `transcribed_unitary_pseudogene` (`73`), `unprocessed_pseudogene` (`64`), `protein_coding` (`57`, incl. `GPX1`), `snRNA` (`33`), `Mt_tRNA` (`21`), `snoRNA` (`20`), `Mt_rRNA` (`2`: `MT-RNR2`, `MT-RNR1`), plus `miRNA`/`scaRNA`/`vault_RNA`/`unitary_pseudogene`/`IG_V`/`TR_V`.
@@ -1419,7 +1419,7 @@ To harmonize the gene universe without touching biological labels (`condition.l1
 | **ECODA_Leiden (`Harmony`)** | `0.053 → 0.105` (`+0.052`) | `0.981 → 0.985` | Nearly doubled bio ANOSIM; disjoint `cell_A`/`cell_B` split eliminated |
 | **GloScope (`Harmony`)** | `0.087 → 0.102` (`+0.015`) | `0.943 → 0.949` | Modest bio gain |
 
-Updated 15-row Figure 5A 6-cohort means: `MrVI (X)` `0.761`, `ECODA_authors (X, CT-drop)` `0.727`, `ECODA_authors (unc)` `0.699`, `ECODA_Leiden (X, Harmony)` `0.685`, `GloScope (X, Harmony)` `0.673`, `ECODA_Leiden (unc)` `0.594`, `GloScope (unc)` `0.582`, `Pseudobulk (X, limma)` `0.550`, `MrVI (unc)` `0.547`, `Pseudobulk (unc)` `0.480`, `QOT (X)` `0.430`, `QOT (unc)` `0.405`, `PILOT (X)` `0.265`, `PILOT (unc)` `0.265`, `Shuffled_baseline` `0.098`.
+Updated 15-row Figure 5A 6-cohort means *(intermediate 2026-12-07 snapshot; superseded below by the 2026-12-08 `theta4_lamb0.5` Harmony update)*: `MrVI (X)` `0.761`, `ECODA_authors (X, CT-drop)` `0.727`, `ECODA_authors (unc)` `0.699`, `ECODA_Leiden (X, Harmony)` `0.685`, `GloScope (X, Harmony)` `0.673`, `ECODA_Leiden (unc)` `0.594`, `GloScope (unc)` `0.582`, `Pseudobulk (X, limma)` `0.550`, `MrVI (unc)` `0.547`, `Pseudobulk (unc)` `0.480`, `QOT (X)` `0.430`, `QOT (unc)` `0.405`, `PILOT (X)` `0.265`, `PILOT (unc)` `0.265`, `Shuffled_baseline` `0.098`.
 
 
 ---
@@ -1430,7 +1430,7 @@ Updated 15-row Figure 5A 6-cohort means: `MrVI (X)` `0.761`, `ECODA_authors (X, 
 
 - **Bamboo diagnostic run:** SLURM job `4974063` (`COMPLETED`, exit `0`) under `~/scratch/ECODA_paper/_ecoda_runs/diag_kidney_harmony_screen_20261207_v1/`.
 - **Local mirrored compact outputs:** `data/derived/kidney_harmony_param_screen_20261207/` (`metrics_summary.csv` + 7 × `100,000`-cell batch-balanced `*_display.feather`).
-- **Internal diagnostic PDFs** (rendered by `src/notebooks/plot_kidney_harmony_param_screen.py`, visually verified):
+- **Internal diagnostic PDFs** (rendered by one-off `src/notebooks/plot_kidney_harmony_param_screen.py`, visually verified; script removed after recording summary here, preserved in commit `63d2aa9`):
   - `plots/internal_diagnostics/Kidney_KPMP_full_harmony_param_screen_UMAP.pdf`
   - `plots/internal_diagnostics/Kidney_KPMP_full_harmony_param_screen_metrics.pdf`
 
@@ -1455,7 +1455,7 @@ Updated 15-row Figure 5A 6-cohort means: `MrVI (X)` `0.761`, `ECODA_authors (X, 
 ## Kidney KPMP (`Kidney_KPMP_full`) Improved Harmony Integration (`theta4_lamb0.5`) — 2026-12-08
 
 ### Code & Scientific Rationale
-Following symmetric GTF harmonization (`2026-12-07`), default `harmonypy 2.0.0` (`theta=2.0, lamb=1.0`) still left severe `cell` vs `nucleus` separation in the Lake et al. kidney atlas (50D batch iLISI `0.0353`, `ECODA_Leiden` batch ANOSIM `0.9851`, bio ANOSIM `0.1053`). To enable stronger cross-modality (`scRNA`/`snRNA`) mixing without label leakage (`condition.l1` never accessed), we added an explicit dataset/view-scoped Harmony parameter override in [`src/3_scrnaseq_preprocessing/1.1.1_preprocess.py`](file:///Users/christianhalter/Desktop/ECODA_paper/src/3_scrnaseq_preprocessing/1.1.1_preprocess.py) (verified by [`tests/test_harmony_param_overrides.py`](file:///Users/christianhalter/Desktop/ECODA_paper/tests/test_harmony_param_overrides.py), commit `eb71950b50589880560f8058e16acae341ab4555`):
+Following symmetric GTF harmonization (`2026-12-07`), default `harmonypy 2.0.0` (`theta=2.0, lamb=1.0`) still left severe `cell` vs `nucleus` separation in the Lake et al. kidney atlas (50D batch iLISI `0.0353`, `ECODA_Leiden` batch ANOSIM `0.9851`, bio ANOSIM `0.1053`). To enable stronger cross-modality (`scRNA`/`snRNA`) mixing without label leakage (`condition.l1` never accessed), we added an explicit dataset/view-scoped Harmony parameter override in `src/3_scrnaseq_preprocessing/1.1.1_preprocess.py` (verified by `tests/test_harmony_param_overrides.py`, commit `eb71950b50589880560f8058e16acae341ab4555`):
 - `HARMONY_PARAM_OVERRIDES[("Kidney_KPMP_full", "batch_effect_corrected")]`: `theta=4.0, sigma=0.1, lamb=0.5, nclust=100, epsilon_harmony=1e-4, max_iter_harmony=15, random_state=0` (recorded in `adata.uns["harmony_params"]`; `uns["batch_contract"]` and `datasets.json` unchanged).
 
 ### Before (2026-12-07 GTF default Harmony) → After (2026-12-08 `theta4_lamb0.5`) Kidney KPMP Metrics
@@ -1494,7 +1494,7 @@ Following symmetric GTF harmonization (`2026-12-07`), default `harmonypy 2.0.0` 
 
 - **Bamboo diagnostic run:** SLURM array `4988996` (17/18 `COMPLETED|0:0`; task `2` hit transient NFS import blip and completed cleanly as retry `4989125_2`, `COMPLETED|0:0`) under `~/scratch/ECODA_paper/_ecoda_runs/diag_kidney_harmony_screen_ext_20261208_v1/`.
 - **Local mirrored compact outputs:** `data/derived/kidney_harmony_param_screen_ext_20261208/` (`metrics_summary.csv` + 18 × `100,000`-cell `*_display.feather`).
-- **Internal diagnostic PDFs** (`src/notebooks/plot_kidney_harmony_param_screen_ext.py`, visually verified):
+- **Internal diagnostic PDFs** (rendered by one-off `src/notebooks/plot_kidney_harmony_param_screen_ext.py`, visually verified; script removed after recording summary here, preserved in commit `63d2aa9`):
   - `plots/internal_diagnostics/Kidney_KPMP_full_harmony_ext_screen_metrics.pdf`
   - `plots/internal_diagnostics/Kidney_KPMP_full_harmony_ext_screen_UMAP.pdf`
 - **Key bio-independent conclusions (ranked strictly on batch mixing `iLISI`, `batch_R2`, `max_pc_R2`, `centroid_L2`, `knn15_cross_norm`, guarded by `cLISI_l1`/`cLISI_l3`):**

@@ -904,7 +904,7 @@ for (dataset in becm_dataset_ids) {
 The x-axis is biological separation and the y-axis is batch separation; high
 biological separation with low batch separation is desirable. The two cell-type
 drop families follow thresholds `seq(0, 4, 0.5)` in increasing order. For the
-publication summary (`Supp_fig_TMP_ECODA_becm_comp_ANOSIM.pdf` via
+publication summary (`Supp_fig_38_ECODA_batch_mitigation_ANOSIM.pdf` via
 `src/notebooks/build_batch_6cohort_figures_20261126.R`), `Alzheimer` is
 excluded (retaining the 6 cohorts in a 2x3 layout), and the `limma`
 (`ECODA_authors (limma)` and `ECODA_Leiden (Harmony + limma)`) and
